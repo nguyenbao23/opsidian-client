@@ -1,0 +1,40 @@
+name: Build Tauri Rust EXE
+
+on:
+  push:
+    branches: [ main ]
+  workflow_dispatch:
+
+jobs:
+  build-tauri:
+    runs-on: windows-latest
+    steps:
+      - name: Checkout code
+        uses: actions/checkout@v4
+
+      - name: Setup Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: '20'
+
+      - name: Install Rust
+        uses: dtolnay/rust-toolchain@stable
+
+      - name: Build Web App
+        run: |
+          npm install
+          npm run build
+
+      - name: Wrap with Tauri (Rust) & Build EXE
+        run: |
+          npm install -D @tauri-apps/cli@latest
+          npx tauri init --ci --app-name "OpsidianClient" --window-title "Opsidian Client" --frontend-dist "../dist" --dev-url "http://localhost:5173"
+          npx tauri build --bundles nsis
+
+      - name: Upload Rust EXE
+        uses: actions/upload-artifact@v4
+        with:
+          name: OpsidianClient-Rust-EXE
+          path: |
+            src-tauri/target/release/opsidian-client.exe
+            src-tauri/target/release/bundle/nsis/*.exe
