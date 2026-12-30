@@ -1,0 +1,736 @@
+import { useState } from 'react';
+import {
+  Award,
+  BarChart3,
+  Bug,
+  Check,
+  Globe,
+  Languages,
+  LogOut,
+  MessageSquare,
+  Palette,
+  Play,
+  ShieldAlert,
+  SlidersHorizontal,
+  Sparkles,
+  User,
+  Wifi,
+} from 'lucide-react';
+import type {
+  ClientModule,
+  McUiTheme,
+  MinecraftInstance,
+  NavView,
+  PlayerAccount,
+  SavedServer,
+} from '../types';
+import { ASSETS, MC_UI_THEMES } from '../lib/constants';
+import { LANGUAGES, TRANSLATIONS, type LanguageCode } from '../lib/i18n';
+import { SafeImage } from './SafeImage';
+
+interface VanillaGameUIViewProps {
+  activeInstance: MinecraftInstance;
+  activeAccount: PlayerAccount;
+  servers: SavedServer[];
+  modules: ClientModule[];
+  uiTheme: McUiTheme;
+  lang: LanguageCode;
+  onChangeLang: (lang: LanguageCode) => void;
+  onChangeUiTheme: (theme: McUiTheme) => void;
+  onNavigate: (view: NavView) => void;
+  onOpenDownloadPage: () => void;
+  onOpenCrashAnalyzer: () => void;
+}
+
+type ScreenMode =
+  | 'title'
+  | 'multiplayer'
+  | 'pause'
+  | 'advancements'
+  | 'statistics'
+  | 'lan'
+  | 'language'
+  | 'options';
+
+const SAMPLE_ADVANCEMENTS = [
+  { title: 'Minecraft', desc: 'The heart and story of the game', done: true },
+  { title: 'Stone Age', desc: 'Mine stone with your new pickaxe', done: true },
+  { title: 'Acquire Hardware', desc: 'Smelt an iron ingot', done: true },
+  { title: 'Diamonds!', desc: 'Acquire diamonds', done: true },
+  { title: 'We Need to Go Deeper', desc: 'Build, light and enter a Nether Portal', done: false },
+  { title: 'Free the End', desc: 'Defeat the Ender Dragon', done: false },
+];
+
+export function VanillaGameUIView({
+  activeInstance,
+  activeAccount,
+  servers,
+  modules,
+  uiTheme,
+  lang,
+  onChangeLang,
+  onChangeUiTheme,
+  onNavigate,
+  onOpenDownloadPage,
+  onOpenCrashAnalyzer,
+}: VanillaGameUIViewProps) {
+  const [screen, setScreen] = useState<ScreenMode>('pause');
+  const [joiningServer, setJoiningServer] = useState<string | null>(null);
+  const [notice, setNotice] = useState('');
+  const [lanMode, setLanMode] = useState<'Survival' | 'Creative' | 'Adventure' | 'Spectator'>('Survival');
+  const [lanCheats, setLanCheats] = useState(false);
+
+  const t = TRANSLATIONS[lang];
+  const theme = MC_UI_THEMES[uiTheme] || MC_UI_THEMES.obsidian_emerald;
+  const enabledModules = modules.filter((m) => m.enabled);
+  const currentLangObj = LANGUAGES.find((l) => l.code === lang) || LANGUAGES[0];
+
+  const showNotice = (msg: string) => {
+    setNotice(msg);
+    setTimeout(() => {
+      setNotice((prev) => (prev === msg ? '' : prev));
+    }, 3200);
+  };
+
+  return (
+    <div className="space-y-6 animate-ops-enter">
+      {/* Header */}
+      <div className="flex flex-col lg:flex-row lg:items-end justify-between gap-4">
+        <div>
+          <h1 className="font-display text-2xl sm:text-3xl font-bold text-[#f0f4f3] tracking-tight">
+            {t.nav.gameui} — Opsidian Client
+          </h1>
+          <p className="mt-1 text-sm text-[#8da2a5]">{t.mc.subtitle}</p>
+        </div>
+
+        <div className="flex flex-wrap items-center gap-1.5 p-1 rounded-lg bg-[#0f1317] border border-[#202831]">
+          {(
+            [
+              { id: 'title', label: t.mc.titleMode },
+              { id: 'multiplayer', label: t.mc.multiplayerMode },
+              { id: 'pause', label: t.mc.pauseMode },
+              { id: 'language', label: `${t.common.language} (16)` },
+            ] as const
+          ).map((item) => (
+            <button
+              key={item.id}
+              type="button"
+              onClick={() => setScreen(item.id)}
+              className={`px-3 py-1.5 rounded-md text-xs font-medium transition-colors whitespace-nowrap ${
+                screen === item.id
+                  ? 'bg-emerald-500 text-[#061510]'
+                  : 'text-[#9eb2b7] hover:text-white'
+              }`}
+            >
+              {item.label}
+            </button>
+          ))}
+        </div>
+      </div>
+
+      {/* Live Redesigned Minecraft Screen */}
+      <section
+        className="relative overflow-hidden rounded-2xl border min-h-[520px] flex flex-col justify-between p-5 sm:p-8"
+        style={{ borderColor: theme.border }}
+      >
+        <SafeImage
+          src={activeInstance.coverImage || ASSETS.heroLandscape}
+          alt="Opsidian Vanilla Panorama"
+          className="absolute inset-0 h-full w-full object-cover scale-[1.03]"
+          fallbackClassName="absolute inset-0 h-full w-full"
+        />
+        <div
+          aria-hidden="true"
+          className="absolute inset-0 bg-gradient-to-t from-[#05070a]/92 via-[#070a0f]/60 to-[#05070a]/68 backdrop-blur-[2px]"
+        />
+
+        {/* Top Bar inside Minecraft */}
+        <div className="relative z-10 flex flex-wrap items-center justify-between gap-3">
+          <div
+            className="inline-flex items-center gap-2.5 rounded-lg px-3 py-1.5 border backdrop-blur-md text-xs font-medium text-white"
+            style={{ background: theme.panelBg, borderColor: theme.border }}
+          >
+            <SafeImage
+              src={activeAccount.type === 'elyby' ? activeAccount.skinUrl || ASSETS.playerAvatar : ASSETS.playerAvatar}
+              alt={activeAccount.username}
+              className="h-6 w-6 rounded object-cover"
+              fallbackClassName="h-6 w-6 rounded"
+              fallbackLabel={activeAccount.username}
+            />
+            <span>{activeAccount.username}</span>
+            <span style={{ color: theme.accent }}>
+              {activeAccount.type === 'elyby' ? 'Ely.by' : 'Crack'}
+            </span>
+          </div>
+
+          <div className="flex items-center gap-2">
+            <button
+              type="button"
+              onClick={() => setScreen('language')}
+              className="inline-flex items-center gap-1.5 rounded-lg px-2.5 py-1.5 border backdrop-blur-md text-xs font-medium text-white hover:brightness-125 transition-all"
+              style={{ background: theme.panelBg, borderColor: theme.border }}
+              title={t.common.language}
+            >
+              <Languages className="h-3.5 w-3.5" style={{ color: theme.accent }} />
+              <span className="font-mono">{currentLangObj.flag}</span>
+              <span className="hidden sm:inline">{currentLangObj.nativeName}</span>
+            </button>
+
+            <div
+              className="rounded-lg px-3 py-1.5 border backdrop-blur-md font-mono text-xs text-white tabular-nums"
+              style={{ background: theme.panelBg, borderColor: theme.border }}
+            >
+              MC {activeInstance.mcVersion} · {enabledModules.length} Modules
+            </div>
+          </div>
+        </div>
+
+        {/* Transient In-Game Notice */}
+        {notice && (
+          <div className="relative z-20 mx-auto mt-3 rounded-lg border border-emerald-400/45 bg-[#091513]/95 backdrop-blur px-4 py-2 text-xs font-medium text-emerald-200 animate-ops-modal">
+            {notice}
+          </div>
+        )}
+
+        {/* TITLE SCREEN */}
+        {screen === 'title' && (
+          <div className="relative z-10 flex flex-col items-center text-center my-6 space-y-5">
+            <div className="space-y-1.5">
+              <div
+                className="font-display text-4xl sm:text-6xl font-extrabold tracking-tight text-white drop-shadow-lg"
+                style={{ textShadow: `0 0 40px ${theme.accent}55` }}
+              >
+                OPSIDIAN CLIENT
+              </div>
+              <div className="text-xs sm:text-sm font-medium tracking-widest uppercase" style={{ color: theme.accent }}>
+                Minecraft Java Edition · {activeInstance.mcVersion}
+              </div>
+            </div>
+
+            <div className="w-full max-w-sm space-y-2.5">
+              <button
+                type="button"
+                onClick={onOpenDownloadPage}
+                className="ops-cta-sheen w-full py-3 rounded-lg font-display font-bold text-sm tracking-wide text-[#06100d] transition-transform hover:scale-[1.01] flex items-center justify-center gap-2"
+                style={{ background: `linear-gradient(90deg, ${theme.accent}, ${theme.accentSecondary})` }}
+              >
+                <Play className="h-4 w-4 fill-current" />
+                <span>{t.mc.singleplayer}</span>
+              </button>
+
+              <button
+                type="button"
+                onClick={() => setScreen('multiplayer')}
+                className="w-full py-2.5 rounded-lg border backdrop-blur-md font-display font-semibold text-sm text-white hover:brightness-125 transition-all"
+                style={{ background: theme.panelBg, borderColor: theme.border }}
+              >
+                {t.mc.multiplayer} ({servers.length})
+              </button>
+
+              <button
+                type="button"
+                onClick={() => setScreen('pause')}
+                className="w-full py-2.5 rounded-lg border backdrop-blur-md font-display font-semibold text-sm text-white hover:brightness-125 transition-all"
+                style={{ background: theme.panelBg, borderColor: theme.border }}
+              >
+                {t.mc.realms}
+              </button>
+
+              <button
+                type="button"
+                onClick={() => onNavigate('modules')}
+                className="w-full py-2.5 rounded-lg border backdrop-blur-md font-display font-semibold text-sm text-white hover:brightness-125 transition-all flex items-center justify-center gap-2"
+                style={{ background: theme.buttonBg, borderColor: theme.border }}
+              >
+                <Sparkles className="h-4 w-4" style={{ color: theme.accent }} />
+                <span>{t.mc.opsidianModules} ({enabledModules.length})</span>
+              </button>
+
+              <div className="grid grid-cols-[44px_1fr_1fr] gap-2">
+                <button
+                  type="button"
+                  onClick={() => setScreen('language')}
+                  title={t.common.language}
+                  className="py-2.5 rounded-lg border backdrop-blur-md text-xs font-semibold text-white hover:brightness-125 transition-all flex items-center justify-center"
+                  style={{ background: theme.panelBg, borderColor: theme.border }}
+                >
+                  <Languages className="h-4 w-4" style={{ color: theme.accent }} />
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setScreen('options')}
+                  className="py-2.5 rounded-lg border backdrop-blur-md text-xs font-semibold text-white hover:brightness-125 transition-all flex items-center justify-center gap-1.5"
+                  style={{ background: theme.panelBg, borderColor: theme.border }}
+                >
+                  <SlidersHorizontal className="h-3.5 w-3.5" />
+                  <span>{t.mc.options}</span>
+                </button>
+                <button
+                  type="button"
+                  onClick={() => onNavigate('home')}
+                  className="py-2.5 rounded-lg border backdrop-blur-md text-xs font-semibold text-white hover:brightness-125 transition-all flex items-center justify-center gap-1.5"
+                  style={{ background: theme.panelBg, borderColor: theme.border }}
+                >
+                  <LogOut className="h-3.5 w-3.5" />
+                  <span>{t.mc.quitGame}</span>
+                </button>
+              </div>
+            </div>
+          </div>
+        )}
+
+        {/* FULL VANILLA PAUSE MENU (1:1 complete button layout) */}
+        {screen === 'pause' && (
+          <div
+            className="relative z-10 w-full max-w-md mx-auto my-6 rounded-2xl border p-5 sm:p-6 backdrop-blur-md space-y-2.5 text-center shadow-2xl"
+            style={{ background: theme.panelBg, borderColor: theme.border }}
+          >
+            <h2 className="font-display text-xl font-bold text-white pb-1">
+              {t.mc.gamePaused}
+            </h2>
+
+            {/* Back to Game */}
+            <button
+              type="button"
+              onClick={() => setScreen('title')}
+              className="w-full py-2.5 rounded-lg text-sm font-bold text-[#06100d] transition-transform hover:scale-[1.01]"
+              style={{ background: `linear-gradient(90deg, ${theme.accent}, ${theme.accentSecondary})` }}
+            >
+              {t.mc.backToGame}
+            </button>
+
+            {/* Row 1: Advancements | Statistics */}
+            <div className="grid grid-cols-2 gap-2.5">
+              <button
+                type="button"
+                onClick={() => setScreen('advancements')}
+                className="py-2.5 px-3 rounded-lg border text-xs font-semibold text-white hover:brightness-125 transition-all flex items-center justify-center gap-1.5"
+                style={{ background: 'rgba(255,255,255,0.04)', borderColor: theme.border }}
+              >
+                <Award className="h-3.5 w-3.5 shrink-0" style={{ color: theme.accent }} />
+                <span className="truncate">{t.mc.advancements}</span>
+              </button>
+              <button
+                type="button"
+                onClick={() => setScreen('statistics')}
+                className="py-2.5 px-3 rounded-lg border text-xs font-semibold text-white hover:brightness-125 transition-all flex items-center justify-center gap-1.5"
+                style={{ background: 'rgba(255,255,255,0.04)', borderColor: theme.border }}
+              >
+                <BarChart3 className="h-3.5 w-3.5 shrink-0" style={{ color: theme.accent }} />
+                <span className="truncate">{t.mc.statistics}</span>
+              </button>
+            </div>
+
+            {/* Row 2: Give Feedback | Report Bugs */}
+            <div className="grid grid-cols-2 gap-2.5">
+              <button
+                type="button"
+                onClick={() => showNotice(t.mc.feedbackToast)}
+                className="py-2.5 px-3 rounded-lg border text-xs font-semibold text-white hover:brightness-125 transition-all flex items-center justify-center gap-1.5"
+                style={{ background: 'rgba(255,255,255,0.04)', borderColor: theme.border }}
+              >
+                <MessageSquare className="h-3.5 w-3.5 shrink-0 text-sky-300" />
+                <span className="truncate">{t.mc.giveFeedback}</span>
+              </button>
+              <button
+                type="button"
+                onClick={() => {
+                  showNotice(t.mc.bugToast);
+                  onOpenCrashAnalyzer();
+                }}
+                className="py-2.5 px-3 rounded-lg border text-xs font-semibold text-white hover:brightness-125 transition-all flex items-center justify-center gap-1.5"
+                style={{ background: 'rgba(255,255,255,0.04)', borderColor: theme.border }}
+              >
+                <Bug className="h-3.5 w-3.5 shrink-0 text-amber-300" />
+                <span className="truncate">{t.mc.reportBugs}</span>
+              </button>
+            </div>
+
+            {/* Row 3: Options... | Open to LAN */}
+            <div className="grid grid-cols-2 gap-2.5">
+              <button
+                type="button"
+                onClick={() => setScreen('options')}
+                className="py-2.5 px-3 rounded-lg border text-xs font-semibold text-white hover:brightness-125 transition-all flex items-center justify-center gap-1.5"
+                style={{ background: 'rgba(255,255,255,0.04)', borderColor: theme.border }}
+              >
+                <SlidersHorizontal className="h-3.5 w-3.5 shrink-0" />
+                <span className="truncate">{t.mc.options}</span>
+              </button>
+              <button
+                type="button"
+                onClick={() => setScreen('lan')}
+                className="py-2.5 px-3 rounded-lg border text-xs font-semibold text-white hover:brightness-125 transition-all flex items-center justify-center gap-1.5"
+                style={{ background: 'rgba(255,255,255,0.04)', borderColor: theme.border }}
+              >
+                <Wifi className="h-3.5 w-3.5 shrink-0" style={{ color: theme.accent }} />
+                <span className="truncate">{t.mc.openToLan}</span>
+              </button>
+            </div>
+
+            {/* Row 4: Opsidian Modules | Language */}
+            <div className="grid grid-cols-2 gap-2.5">
+              <button
+                type="button"
+                onClick={() => onNavigate('modules')}
+                className="py-2.5 px-3 rounded-lg border text-xs font-semibold text-white hover:brightness-125 transition-all flex items-center justify-center gap-1.5"
+                style={{ background: theme.buttonBg, borderColor: theme.border }}
+              >
+                <Sparkles className="h-3.5 w-3.5 shrink-0" style={{ color: theme.accent }} />
+                <span className="truncate">{t.mc.opsidianModules} ({enabledModules.length})</span>
+              </button>
+              <button
+                type="button"
+                onClick={() => setScreen('language')}
+                className="py-2.5 px-3 rounded-lg border text-xs font-semibold text-white hover:brightness-125 transition-all flex items-center justify-center gap-1.5"
+                style={{ background: theme.buttonBg, borderColor: theme.border }}
+              >
+                <Languages className="h-3.5 w-3.5 shrink-0" style={{ color: theme.accent }} />
+                <span className="truncate">{t.common.language} ({currentLangObj.flag})</span>
+              </button>
+            </div>
+
+            {/* Row 5: Player Reporting | Switch Account */}
+            <div className="grid grid-cols-2 gap-2.5">
+              <button
+                type="button"
+                onClick={() => setScreen('multiplayer')}
+                className="py-2 px-3 rounded-lg border text-xs font-medium text-white/90 hover:brightness-125 transition-all flex items-center justify-center gap-1.5"
+                style={{ borderColor: theme.border }}
+              >
+                <ShieldAlert className="h-3.5 w-3.5 shrink-0 text-rose-300" />
+                <span className="truncate">{t.mc.socialInteractions}</span>
+              </button>
+              <button
+                type="button"
+                onClick={() => onNavigate('accounts')}
+                className="py-2 px-3 rounded-lg border text-xs font-medium text-white/90 hover:brightness-125 transition-all flex items-center justify-center gap-1.5"
+                style={{ borderColor: theme.border }}
+              >
+                <User className="h-3.5 w-3.5 shrink-0" />
+                <span className="truncate">{t.mc.switchAccount}</span>
+              </button>
+            </div>
+
+            {/* Save and Quit to Title */}
+            <button
+              type="button"
+              onClick={() => setScreen('title')}
+              className="w-full py-2.5 rounded-lg border text-xs font-semibold text-white hover:bg-rose-500/20 hover:border-rose-400/50 transition-colors mt-1"
+              style={{ borderColor: theme.border }}
+            >
+              {t.mc.saveAndQuit}
+            </button>
+          </div>
+        )}
+
+        {/* MULTIPLAYER */}
+        {screen === 'multiplayer' && (
+          <div className="relative z-10 w-full max-w-2xl mx-auto my-6 space-y-3">
+            <div className="flex items-center justify-between">
+              <h2 className="font-display text-lg font-bold text-white flex items-center gap-2">
+                <Globe className="h-4 w-4" style={{ color: theme.accent }} />
+                <span>{t.mc.serverListTitle}</span>
+              </h2>
+              <button
+                type="button"
+                onClick={() => setScreen('pause')}
+                className="text-xs text-white/85 hover:text-white"
+              >
+                {t.common.back}
+              </button>
+            </div>
+            <div className="space-y-2 max-h-[280px] overflow-y-auto pr-1">
+              {servers.map((srv) => (
+                <button
+                  key={srv.id}
+                  type="button"
+                  onClick={() => {
+                    setJoiningServer(srv.name);
+                    setTimeout(() => setJoiningServer(null), 1800);
+                  }}
+                  className="w-full flex items-center justify-between gap-3 rounded-xl border px-4 py-3 backdrop-blur-md text-left hover:brightness-125 transition-all"
+                  style={{ background: theme.panelBg, borderColor: theme.border }}
+                >
+                  <div>
+                    <div className="font-display text-sm font-semibold text-white">{srv.name}</div>
+                    <div className="font-mono text-xs" style={{ color: theme.accent }}>{srv.address}</div>
+                  </div>
+                  <span className="text-xs font-semibold text-white">
+                    {joiningServer === srv.name ? t.mc.connecting : t.mc.join}
+                  </span>
+                </button>
+              ))}
+            </div>
+          </div>
+        )}
+
+        {/* ADVANCEMENTS */}
+        {screen === 'advancements' && (
+          <div
+            className="relative z-10 w-full max-w-xl mx-auto my-6 rounded-2xl border p-5 backdrop-blur-md space-y-3"
+            style={{ background: theme.panelBg, borderColor: theme.border }}
+          >
+            <div className="flex items-center justify-between">
+              <h2 className="font-display text-lg font-bold text-white flex items-center gap-2">
+                <Award className="h-4.5 w-4.5" style={{ color: theme.accent }} />
+                <span>{t.mc.advancements}</span>
+              </h2>
+              <button type="button" onClick={() => setScreen('pause')} className="text-xs text-white/80 hover:text-white">
+                {t.common.done}
+              </button>
+            </div>
+            <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
+              {SAMPLE_ADVANCEMENTS.map((adv) => (
+                <div
+                  key={adv.title}
+                  className="rounded-lg border p-3 text-left flex items-start gap-2.5"
+                  style={{
+                    borderColor: adv.done ? theme.accent : 'rgba(255,255,255,0.12)',
+                    background: adv.done ? theme.buttonBg : 'rgba(0,0,0,0.28)',
+                  }}
+                >
+                  <Check className={`h-4 w-4 mt-0.5 shrink-0 ${adv.done ? 'text-emerald-400' : 'text-white/25'}`} />
+                  <div>
+                    <div className="text-xs font-bold text-white">{adv.title}</div>
+                    <div className="text-[11px] text-white/70">{adv.desc}</div>
+                  </div>
+                </div>
+              ))}
+            </div>
+          </div>
+        )}
+
+        {/* STATISTICS */}
+        {screen === 'statistics' && (
+          <div
+            className="relative z-10 w-full max-w-lg mx-auto my-6 rounded-2xl border p-5 backdrop-blur-md space-y-3"
+            style={{ background: theme.panelBg, borderColor: theme.border }}
+          >
+            <div className="flex items-center justify-between">
+              <h2 className="font-display text-lg font-bold text-white flex items-center gap-2">
+                <BarChart3 className="h-4.5 w-4.5" style={{ color: theme.accent }} />
+                <span>{t.mc.statistics}</span>
+              </h2>
+              <button type="button" onClick={() => setScreen('pause')} className="text-xs text-white/80 hover:text-white">
+                {t.common.done}
+              </button>
+            </div>
+            <div className="divide-y divide-white/10 text-xs">
+              {[
+                { k: 'MC Version', v: activeInstance.mcVersion },
+                { k: 'Enabled Modules', v: `${enabledModules.length} / ${modules.length}` },
+                { k: 'Installed Mods', v: String(activeInstance.mods.length) },
+                { k: 'Saved Servers', v: String(servers.length) },
+                { k: 'Language', v: `${currentLangObj.nativeName} (${currentLangObj.mcLocale})` },
+                { k: 'Allocated RAM', v: `${(activeInstance.ramMb / 1024).toFixed(1)} GB` },
+              ].map((row) => (
+                <div key={row.k} className="flex items-center justify-between py-2.5">
+                  <span className="text-white/75">{row.k}</span>
+                  <span className="font-mono font-semibold text-white tabular-nums">{row.v}</span>
+                </div>
+              ))}
+            </div>
+          </div>
+        )}
+
+        {/* OPEN TO LAN */}
+        {screen === 'lan' && (
+          <div
+            className="relative z-10 w-full max-w-sm mx-auto my-6 rounded-2xl border p-6 backdrop-blur-md space-y-4 text-center"
+            style={{ background: theme.panelBg, borderColor: theme.border }}
+          >
+            <h2 className="font-display text-lg font-bold text-white">{t.mc.lanTitle}</h2>
+            <div className="space-y-2.5">
+              <button
+                type="button"
+                onClick={() => {
+                  const order = ['Survival', 'Creative', 'Adventure', 'Spectator'] as const;
+                  setLanMode(order[(order.indexOf(lanMode) + 1) % order.length]);
+                }}
+                className="w-full py-2.5 rounded-lg border text-xs font-semibold text-white"
+                style={{ borderColor: theme.border, background: 'rgba(255,255,255,0.05)' }}
+              >
+                {t.mc.gameMode}: {lanMode}
+              </button>
+              <button
+                type="button"
+                onClick={() => setLanCheats((v) => !v)}
+                className="w-full py-2.5 rounded-lg border text-xs font-semibold text-white"
+                style={{ borderColor: theme.border, background: 'rgba(255,255,255,0.05)' }}
+              >
+                {t.mc.allowCheats}: {lanCheats ? 'ON' : 'OFF'}
+              </button>
+            </div>
+            <div className="grid grid-cols-2 gap-2.5 pt-2">
+              <button
+                type="button"
+                onClick={() => {
+                  showNotice(t.mc.lanToast);
+                  setScreen('pause');
+                }}
+                className="py-2.5 rounded-lg text-xs font-bold text-[#06100d]"
+                style={{ background: theme.accent }}
+              >
+                {t.mc.startLanWorld}
+              </button>
+              <button
+                type="button"
+                onClick={() => setScreen('pause')}
+                className="py-2.5 rounded-lg border text-xs font-semibold text-white"
+                style={{ borderColor: theme.border }}
+              >
+                {t.common.back}
+              </button>
+            </div>
+          </div>
+        )}
+
+        {/* OPTIONS */}
+        {screen === 'options' && (
+          <div
+            className="relative z-10 w-full max-w-md mx-auto my-6 rounded-2xl border p-6 backdrop-blur-md space-y-3 text-center"
+            style={{ background: theme.panelBg, borderColor: theme.border }}
+          >
+            <h2 className="font-display text-lg font-bold text-white">{t.mc.options}</h2>
+            <div className="grid grid-cols-2 gap-2.5">
+              <button
+                type="button"
+                onClick={() => setScreen('language')}
+                className="py-2.5 rounded-lg border text-xs font-semibold text-white flex items-center justify-center gap-1.5"
+                style={{ background: theme.buttonBg, borderColor: theme.border }}
+              >
+                <Languages className="h-3.5 w-3.5" style={{ color: theme.accent }} />
+                <span>{t.common.language}...</span>
+              </button>
+              <button
+                type="button"
+                onClick={() => onNavigate('fps')}
+                className="py-2.5 rounded-lg border text-xs font-semibold text-white"
+                style={{ borderColor: theme.border }}
+              >
+                Video / FPS...
+              </button>
+              <button
+                type="button"
+                onClick={() => onNavigate('modules')}
+                className="py-2.5 rounded-lg border text-xs font-semibold text-white"
+                style={{ borderColor: theme.border }}
+              >
+                {t.mc.opsidianModules}
+              </button>
+              <button
+                type="button"
+                onClick={() => onNavigate('java')}
+                className="py-2.5 rounded-lg border text-xs font-semibold text-white"
+                style={{ borderColor: theme.border }}
+              >
+                Java / Controls...
+              </button>
+            </div>
+            <button
+              type="button"
+              onClick={() => setScreen('pause')}
+              className="w-full py-2.5 rounded-lg text-xs font-bold text-[#06100d]"
+              style={{ background: theme.accent }}
+            >
+              {t.common.done}
+            </button>
+          </div>
+        )}
+
+        {/* LANGUAGE PICKER (16 LANGUAGES) */}
+        {screen === 'language' && (
+          <div
+            className="relative z-10 w-full max-w-2xl mx-auto my-6 rounded-2xl border p-5 backdrop-blur-md space-y-4"
+            style={{ background: theme.panelBg, borderColor: theme.border }}
+          >
+            <div className="flex items-center justify-between">
+              <h2 className="font-display text-lg font-bold text-white flex items-center gap-2">
+                <Languages className="h-4.5 w-4.5" style={{ color: theme.accent }} />
+                <span>{t.common.language} ({LANGUAGES.length})</span>
+              </h2>
+              <button
+                type="button"
+                onClick={() => setScreen('pause')}
+                className="text-xs font-semibold px-3 py-1 rounded-md text-[#06100d]"
+                style={{ background: theme.accent }}
+              >
+                {t.common.done}
+              </button>
+            </div>
+            <div className="grid grid-cols-2 sm:grid-cols-3 md:grid-cols-4 gap-2 max-h-[280px] overflow-y-auto pr-1">
+              {LANGUAGES.map((item) => {
+                const selected = item.code === lang;
+                return (
+                  <button
+                    key={item.code}
+                    type="button"
+                    onClick={() => onChangeLang(item.code)}
+                    className="rounded-lg border px-3 py-2.5 text-left transition-all hover:brightness-125"
+                    style={{
+                      borderColor: selected ? theme.accent : 'rgba(255,255,255,0.12)',
+                      background: selected ? theme.buttonBg : 'rgba(0,0,0,0.32)',
+                    }}
+                  >
+                    <div className="flex items-center justify-between gap-1">
+                      <span className="font-mono text-[10px] font-bold text-white/70">{item.flag}</span>
+                      {selected && <Check className="h-3.5 w-3.5 text-emerald-400" />}
+                    </div>
+                    <div className="mt-1 text-xs font-bold text-white truncate">{item.nativeName}</div>
+                    <div className="text-[10px] text-white/60 truncate">{item.mcLocale}</div>
+                  </button>
+                );
+              })}
+            </div>
+          </div>
+        )}
+
+        {/* Bottom Bar */}
+        <div className="relative z-10 flex flex-wrap items-center justify-between gap-2 text-[11px] text-white/75">
+          <span>Opsidian Client · {theme.label} · {currentLangObj.nativeName}</span>
+          <span>{t.mc.footerHint}</span>
+        </div>
+      </section>
+
+      {/* Theme Picker */}
+      <section className="space-y-3">
+        <div className="flex items-center gap-2">
+          <Palette className="h-4 w-4 text-emerald-400" />
+          <h2 className="font-display text-lg font-semibold text-[#f0f4f3]">
+            {t.mc.themeHeading}
+          </h2>
+        </div>
+
+        <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3.5">
+          {(Object.keys(MC_UI_THEMES) as McUiTheme[]).map((key) => {
+            const themeOption = MC_UI_THEMES[key];
+            const active = uiTheme === key;
+            return (
+              <button
+                key={key}
+                type="button"
+                onClick={() => onChangeUiTheme(key)}
+                className={`ops-card-hover text-left rounded-xl border p-4 space-y-2 transition-colors ${
+                  active ? 'bg-[#121c1d]' : 'border-[#202831] bg-[#0f1317] hover:border-[#334252]'
+                }`}
+                style={active ? { borderColor: themeOption.accent } : undefined}
+              >
+                <div className="flex items-center gap-2.5">
+                  <span
+                    className="h-5 w-5 rounded-full shrink-0"
+                    style={{ background: `linear-gradient(135deg, ${themeOption.accent}, ${themeOption.accentSecondary})` }}
+                  />
+                  <span className="font-display text-sm font-semibold text-[#f0f4f3]">
+                    {themeOption.label}
+                  </span>
+                </div>
+                <p className="text-xs text-[#879ba0] leading-relaxed">{themeOption.description}</p>
+              </button>
+            );
+          })}
+        </div>
+      </section>
+    </div>
+  );
+}

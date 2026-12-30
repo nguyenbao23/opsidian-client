@@ -1,0 +1,6 @@
+{
+  "name": "KuroMC",
+  "description": "Trình khởi chạy và quản lý mod Minecraft Java Edition hỗ trợ tìm và tải mod trực tiếp từ Modrinth và CurseForge.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}

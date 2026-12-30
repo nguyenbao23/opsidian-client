@@ -1,0 +1,204 @@
+import type {
+  ClientModule,
+  FpsConfig,
+  JavaSettings,
+  MinecraftInstance,
+  PlayerAccount,
+  SavedServer,
+} from '../types';
+import {
+  DEFAULT_ACCOUNTS,
+  DEFAULT_FPS_CONFIG,
+  DEFAULT_INSTANCES,
+  DEFAULT_JAVA_SETTINGS,
+  DEFAULT_MODULES,
+  DEFAULT_SERVERS,
+  OPSIDIAN_CLIENT_TAGLINE,
+} from './constants';
+
+const INSTANCES_KEY = 'opsidian_instances_v2';
+const ACTIVE_INSTANCE_KEY = 'opsidian_active_instance_v2';
+const JAVA_SETTINGS_KEY = 'opsidian_java_settings_v2';
+const FPS_CONFIG_KEY = 'opsidian_fps_config_v2';
+const ACCOUNTS_KEY = 'opsidian_accounts_v2';
+const ACTIVE_ACCOUNT_KEY = 'opsidian_active_account_v2';
+
+export function loadInstances(): MinecraftInstance[] {
+  try {
+    const raw = localStorage.getItem(INSTANCES_KEY);
+    if (!raw) return DEFAULT_INSTANCES;
+    const parsed = JSON.parse(raw) as unknown;
+    if (!Array.isArray(parsed) || parsed.length === 0) return DEFAULT_INSTANCES;
+    const migrated = (parsed as MinecraftInstance[]).map((inst) => {
+      const nextName = inst.name.startsWith('Opsidian ')
+        ? `Opsidian ${inst.mcVersion}`
+        : `Opsidian ${inst.mcVersion}`;
+      const nextCover = /^1\.19(\.|$)/.test(inst.mcVersion)
+        ? '/assets/aistudio/image_ebdf3020.png'
+        : inst.coverImage;
+      const needsTagline =
+        inst.id === 'ops-1214-fabric' ||
+        inst.description.includes('Sodium + Lithium + FerriteCore') ||
+        /lunar|badlion/i.test(inst.description);
+      return {
+        ...inst,
+        name: nextName,
+        coverImage: nextCover,
+        description: needsTagline ? OPSIDIAN_CLIENT_TAGLINE : inst.description,
+      };
+    });
+    const existingIds = new Set(migrated.map((i) => i.id));
+    const additions = DEFAULT_INSTANCES.filter((def) => !existingIds.has(def.id));
+    return [...migrated, ...additions];
+  } catch {
+    return DEFAULT_INSTANCES;
+  }
+}
+
+export function saveInstances(instances: MinecraftInstance[]): void {
+  try {
+    localStorage.setItem(INSTANCES_KEY, JSON.stringify(instances));
+  } catch {
+    // ignore
+  }
+}
+
+export function loadActiveInstanceId(instances: MinecraftInstance[]): string {
+  try {
+    const saved = localStorage.getItem(ACTIVE_INSTANCE_KEY);
+    if (saved && instances.some((i) => i.id === saved)) return saved;
+  } catch {
+    // ignore
+  }
+  return instances[0]?.id || DEFAULT_INSTANCES[0].id;
+}
+
+export function saveActiveInstanceId(id: string): void {
+  try {
+    localStorage.setItem(ACTIVE_INSTANCE_KEY, id);
+  } catch {
+    // ignore
+  }
+}
+
+export function loadJavaSettings(): JavaSettings {
+  try {
+    const raw = localStorage.getItem(JAVA_SETTINGS_KEY);
+    if (!raw) return DEFAULT_JAVA_SETTINGS;
+    return { ...DEFAULT_JAVA_SETTINGS, ...(JSON.parse(raw) as Partial<JavaSettings>) };
+  } catch {
+    return DEFAULT_JAVA_SETTINGS;
+  }
+}
+
+export function saveJavaSettings(settings: JavaSettings): void {
+  try {
+    localStorage.setItem(JAVA_SETTINGS_KEY, JSON.stringify(settings));
+  } catch {
+    // ignore
+  }
+}
+
+export function loadFpsConfig(): FpsConfig {
+  try {
+    const raw = localStorage.getItem(FPS_CONFIG_KEY);
+    if (!raw) return DEFAULT_FPS_CONFIG;
+    return { ...DEFAULT_FPS_CONFIG, ...(JSON.parse(raw) as Partial<FpsConfig>) };
+  } catch {
+    return DEFAULT_FPS_CONFIG;
+  }
+}
+
+export function saveFpsConfig(config: FpsConfig): void {
+  try {
+    localStorage.setItem(FPS_CONFIG_KEY, JSON.stringify(config));
+  } catch {
+    // ignore
+  }
+}
+
+export function loadAccounts(): PlayerAccount[] {
+  try {
+    const raw = localStorage.getItem(ACCOUNTS_KEY);
+    if (!raw) return DEFAULT_ACCOUNTS;
+    const parsed = JSON.parse(raw) as unknown;
+    if (!Array.isArray(parsed) || parsed.length === 0) return DEFAULT_ACCOUNTS;
+    return parsed as PlayerAccount[];
+  } catch {
+    return DEFAULT_ACCOUNTS;
+  }
+}
+
+export function saveAccounts(accounts: PlayerAccount[]): void {
+  try {
+    localStorage.setItem(ACCOUNTS_KEY, JSON.stringify(accounts));
+  } catch {
+    // ignore
+  }
+}
+
+export function loadActiveAccountId(accounts: PlayerAccount[]): string {
+  try {
+    const saved = localStorage.getItem(ACTIVE_ACCOUNT_KEY);
+    if (saved && accounts.some((a) => a.id === saved)) return saved;
+  } catch {
+    // ignore
+  }
+  return accounts[0]?.id || DEFAULT_ACCOUNTS[0].id;
+}
+
+export function saveActiveAccountId(id: string): void {
+  try {
+    localStorage.setItem(ACTIVE_ACCOUNT_KEY, id);
+  } catch {
+    // ignore
+  }
+}
+
+const SERVERS_KEY = 'opsidian_servers_v2';
+
+export function loadServers(): SavedServer[] {
+  try {
+    const raw = localStorage.getItem(SERVERS_KEY);
+    if (!raw) return DEFAULT_SERVERS;
+    const parsed = JSON.parse(raw) as unknown;
+    if (!Array.isArray(parsed) || parsed.length === 0) return DEFAULT_SERVERS;
+    return parsed as SavedServer[];
+  } catch {
+    return DEFAULT_SERVERS;
+  }
+}
+
+export function saveServers(servers: SavedServer[]): void {
+  try {
+    localStorage.setItem(SERVERS_KEY, JSON.stringify(servers));
+  } catch {
+    // ignore
+  }
+}
+
+const MODULES_KEY = 'opsidian_modules_v1';
+
+export function loadModules(): ClientModule[] {
+  try {
+    const raw = localStorage.getItem(MODULES_KEY);
+    if (!raw) return DEFAULT_MODULES;
+    const parsed = JSON.parse(raw) as unknown;
+    if (!Array.isArray(parsed) || parsed.length === 0) return DEFAULT_MODULES;
+    const byId = new Map((parsed as ClientModule[]).map((m) => [m.id, m]));
+    return DEFAULT_MODULES.map((def) => {
+      const saved = byId.get(def.id);
+      return saved ? { ...def, ...saved } : def;
+    });
+  } catch {
+    return DEFAULT_MODULES;
+  }
+}
+
+export function saveModules(modules: ClientModule[]): void {
+  try {
+    localStorage.setItem(MODULES_KEY, JSON.stringify(modules));
+  } catch {
+    // ignore
+  }
+}

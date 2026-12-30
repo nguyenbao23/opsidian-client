@@ -1,0 +1,642 @@
+import { useEffect, useState } from 'react';
+import type {
+  ClientModule,
+  FpsConfig,
+  InstalledMod,
+  JavaSettings,
+  MinecraftInstance,
+  NavView,
+  PlayerAccount,
+  SavedServer,
+  SwordSkin,
+} from './types';
+import { DEFAULT_MODULES, FALLBACK_MC_VERSIONS } from './lib/constants';
+import { loadLanguage, saveLanguage, type LanguageCode } from './lib/i18n';
+import { fetchMojangVersions } from './lib/api';
+import {
+  loadAccounts,
+  loadActiveAccountId,
+  loadActiveInstanceId,
+  loadFpsConfig,
+  loadInstances,
+  loadJavaSettings,
+  loadModules,
+  loadServers,
+  saveAccounts,
+  saveActiveAccountId,
+  saveActiveInstanceId,
+  saveFpsConfig,
+  saveInstances,
+  saveJavaSettings,
+  saveModules,
+  saveServers,
+} from './lib/storage';
+import { SwordCursor } from './components/SwordCursor';
+import { CommandPalette } from './components/CommandPalette';
+import { CrashAnalyzerModal } from './components/CrashAnalyzerModal';
+import { TopNav } from './components/TopNav';
+import { HomeView } from './components/HomeView';
+import { InstancesView } from './components/InstancesView';
+import { ModulesView } from './components/ModulesView';
+import { VanillaGameUIView } from './components/VanillaGameUIView';
+import { ModBrowserView } from './components/ModBrowserView';
+import { FpsOptimizerView } from './components/FpsOptimizerView';
+import { ServersView } from './components/ServersView';
+import { AccountsView } from './components/AccountsView';
+import { JavaSettingsView } from './components/JavaSettingsView';
+import { ExportClientView } from './components/ExportClientView';
+import { DownloadPage } from './components/DownloadPage';
+
+export default function App() {
+  const [instances, setInstances] = useState<MinecraftInstance[]>(() => loadInstances());
+  const [activeInstanceId, setActiveInstanceId] = useState<string>(() =>
+    loadActiveInstanceId(loadInstances())
+  );
+  const [accounts, setAccounts] = useState<PlayerAccount[]>(() => loadAccounts());
+  const [activeAccountId, setActiveAccountId] = useState<string>(() =>
+    loadActiveAccountId(loadAccounts())
+  );
+  const [servers, setServers] = useState<SavedServer[]>(() => loadServers());
+  const [javaSettings, setJavaSettings] = useState<JavaSettings>(() => loadJavaSettings());
+  const [fpsConfig, setFpsConfig] = useState<FpsConfig>(() => loadFpsConfig());
+  const [modules, setModules] = useState<ClientModule[]>(() => loadModules());
+  const [lang, setLang] = useState<LanguageCode>(() => loadLanguage());
+  const [activeView, setActiveView] = useState<NavView>('home');
+  const [isDownloadPage, setIsDownloadPage] = useState<boolean>(() =>
+    typeof window !== 'undefined' && window.location.pathname === '/download'
+  );
+  const [paletteOpen, setPaletteOpen] = useState(false);
+  const [crashOpen, setCrashOpen] = useState(false);
+  const [mcVersions, setMcVersions] = useState<string[]>(FALLBACK_MC_VERSIONS);
+  const [includeSnapshots, setIncludeSnapshots] = useState(false);
+  const [toast, setToast] = useState<string | null>(null);
+
+  const activeInstance =
+    instances.find((i) => i.id === activeInstanceId) || instances[0];
+  const activeAccount =
+    accounts.find((a) => a.id === activeAccountId) || accounts[0];
+
+  useEffect(() => saveInstances(instances), [instances]);
+  useEffect(() => saveActiveInstanceId(activeInstanceId), [activeInstanceId]);
+  useEffect(() => saveAccounts(accounts), [accounts]);
+  useEffect(() => saveActiveAccountId(activeAccountId), [activeAccountId]);
+  useEffect(() => saveServers(servers), [servers]);
+  useEffect(() => saveJavaSettings(javaSettings), [javaSettings]);
+  useEffect(() => saveFpsConfig(fpsConfig), [fpsConfig]);
+  useEffect(() => saveModules(modules), [modules]);
+  useEffect(() => {
+    saveLanguage(lang);
+    document.documentElement.lang = lang.replace('_', '-');
+  }, [lang]);
+
+  useEffect(() => {
+    const onPopState = () => {
+      setIsDownloadPage(window.location.pathname === '/download');
+    };
+    window.addEventListener('popstate', onPopState);
+    return () => window.removeEventListener('popstate', onPopState);
+  }, []);
+
+  useEffect(() => {
+    const onKeyDown = (e: KeyboardEvent) => {
+      if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'k') {
+        e.preventDefault();
+        setPaletteOpen((prev) => !prev);
+      } else if (e.key === 'Escape') {
+        setPaletteOpen(false);
+        setCrashOpen(false);
+      }
+    };
+    window.addEventListener('keydown', onKeyDown);
+    return () => window.removeEventListener('keydown', onKeyDown);
+  }, []);
+
+  useEffect(() => {
+    fetchMojangVersions(includeSnapshots)
+      .then((list) => {
+        if (list.length > 0) {
+          setMcVersions(list.map((v) => v.id));
+        }
+      })
+      .catch(() => {
+        // fallback versions remain active
+      });
+  }, [includeSnapshots]);
+
+  const showToast = (message: string) => {
+    setToast(message);
+    setTimeout(() => {
+      setToast((prev) => (prev === message ? null : prev));
+    }, 2800);
+  };
+
+  const handleCreateInstance = (
+    data: Omit<MinecraftInstance, 'id' | 'mods' | 'createdAt'>
+  ) => {
+    const newId = `ops-${Date.now()}`;
+    const next: MinecraftInstance = {
+      ...data,
+      id: newId,
+      mods: [],
+      createdAt: new Date().toISOString(),
+    };
+    setInstances((prev) => [next, ...prev]);
+    setActiveInstanceId(newId);
+    showToast(`Đã tạo phiên bản ${next.name}`);
+  };
+
+  const handleUpdateInstance = (
+    id: string,
+    data: Omit<MinecraftInstance, 'id' | 'mods' | 'createdAt'>
+  ) => {
+    setInstances((prev) =>
+      prev.map((inst) => (inst.id === id ? { ...inst, ...data } : inst))
+    );
+    showToast(`Đã lưu thay đổi cho ${data.name}`);
+  };
+
+  const handleCloneInstance = (id: string) => {
+    const source = instances.find((i) => i.id === id);
+    if (!source) return;
+    const newId = `ops-${Date.now()}`;
+    const copy: MinecraftInstance = {
+      ...source,
+      id: newId,
+      name: `${source.name} (Bản sao)`,
+      mods: source.mods.map((m) => ({ ...m })),
+      createdAt: new Date().toISOString(),
+    };
+    setInstances((prev) => [copy, ...prev]);
+    setActiveInstanceId(newId);
+    showToast(`Đã nhân bản ${source.name}`);
+  };
+
+  const handleDeleteInstance = (id: string) => {
+    if (instances.length <= 1) return;
+    const target = instances.find((i) => i.id === id);
+    const remaining = instances.filter((i) => i.id !== id);
+    setInstances(remaining);
+    if (activeInstanceId === id) {
+      setActiveInstanceId(remaining[0].id);
+    }
+    if (target) showToast(`Đã xóa ${target.name}`);
+  };
+
+  const handleAddAccount = (account: PlayerAccount) => {
+    setAccounts((prev) => [account, ...prev]);
+    setActiveAccountId(account.id);
+    setJavaSettings((prev) => ({ ...prev, username: account.username }));
+    showToast(`Đang dùng tài khoản ${account.username}`);
+  };
+
+  const handleDeleteAccount = (id: string) => {
+    if (accounts.length <= 1) return;
+    const remaining = accounts.filter((a) => a.id !== id);
+    setAccounts(remaining);
+    if (activeAccountId === id) {
+      setActiveAccountId(remaining[0].id);
+      setJavaSettings((prev) => ({ ...prev, username: remaining[0].username }));
+    }
+    showToast('Đã xóa tài khoản');
+  };
+
+  const handleSelectAccount = (id: string) => {
+    const found = accounts.find((a) => a.id === id);
+    if (!found) return;
+    setActiveAccountId(id);
+    setJavaSettings((prev) => ({ ...prev, username: found.username }));
+    showToast(`Đã chuyển sang ${found.username}`);
+  };
+
+  const handleInstallMod = (instanceId: string, mod: InstalledMod) => {
+    setInstances((prev) =>
+      prev.map((inst) => {
+        if (inst.id !== instanceId) return inst;
+        const filtered = inst.mods.filter((m) => m.projectId !== mod.projectId);
+        return { ...inst, mods: [mod, ...filtered] };
+      })
+    );
+    showToast(`Đã thêm ${mod.title}`);
+  };
+
+  const handleImportManifestMods = (instanceId: string, mods: InstalledMod[]) => {
+    setInstances((prev) =>
+      prev.map((inst) => {
+        if (inst.id !== instanceId) return inst;
+        const existingNames = new Set(inst.mods.map((m) => m.fileName));
+        const additions = mods.filter((m) => !existingNames.has(m.fileName));
+        return { ...inst, mods: [...additions, ...inst.mods] };
+      })
+    );
+    showToast(`Đã nhập ${mods.length} mod từ manifest`);
+  };
+
+  const handleToggleMod = (instanceId: string, modId: string) => {
+    setInstances((prev) =>
+      prev.map((inst) => {
+        if (inst.id !== instanceId) return inst;
+        return {
+          ...inst,
+          mods: inst.mods.map((m) =>
+            m.id === modId ? { ...m, enabled: !m.enabled } : m
+          ),
+        };
+      })
+    );
+  };
+
+  const handleRemoveMod = (instanceId: string, modId: string) => {
+    setInstances((prev) =>
+      prev.map((inst) => {
+        if (inst.id !== instanceId) return inst;
+        return {
+          ...inst,
+          mods: inst.mods.filter((m) => m.id !== modId),
+        };
+      })
+    );
+    showToast('Đã gỡ mod khỏi hồ sơ');
+  };
+
+  const handleSetAllModsEnabled = (instanceId: string, enabled: boolean) => {
+    setInstances((prev) =>
+      prev.map((inst) =>
+        inst.id === instanceId
+          ? { ...inst, mods: inst.mods.map((m) => ({ ...m, enabled })) }
+          : inst
+      )
+    );
+    showToast(enabled ? 'Đã bật toàn bộ mod trong hồ sơ' : 'Đã tắt toàn bộ mod trong hồ sơ');
+  };
+
+  const handleUpdateInstanceRam = (instanceId: string, ramMb: number) => {
+    setInstances((prev) =>
+      prev.map((inst) => (inst.id === instanceId ? { ...inst, ramMb } : inst))
+    );
+  };
+
+  const handleExportBackup = () => {
+    const backup = {
+      format: 'opsidian-backup-v1',
+      exportedAt: new Date().toISOString(),
+      instances,
+      activeInstanceId,
+      accounts,
+      activeAccountId,
+      servers,
+      javaSettings,
+      fpsConfig,
+      modules,
+    };
+    const blob = new Blob([JSON.stringify(backup, null, 2)], { type: 'application/json' });
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement('a');
+    a.href = url;
+    a.download = `opsidian-backup-${new Date().toISOString().slice(0, 10)}.json`;
+    document.body.appendChild(a);
+    a.click();
+    a.remove();
+    URL.revokeObjectURL(url);
+  };
+
+  const handleImportBackup = async (file: File): Promise<string> => {
+    const text = await file.text();
+    const parsed = JSON.parse(text) as Record<string, unknown>;
+    if (parsed.format !== 'opsidian-backup-v1') {
+      throw new Error('Tệp JSON không phải bản sao lưu hợp lệ của Opsidian Client.');
+    }
+    let restoredParts = 0;
+    if (Array.isArray(parsed.instances) && parsed.instances.length > 0) {
+      const nextInstances = parsed.instances as MinecraftInstance[];
+      setInstances(nextInstances);
+      const nextActive =
+        typeof parsed.activeInstanceId === 'string' &&
+        nextInstances.some((i) => i.id === parsed.activeInstanceId)
+          ? parsed.activeInstanceId
+          : nextInstances[0].id;
+      setActiveInstanceId(nextActive);
+      restoredParts++;
+    }
+    if (Array.isArray(parsed.accounts) && parsed.accounts.length > 0) {
+      const nextAccounts = parsed.accounts as PlayerAccount[];
+      setAccounts(nextAccounts);
+      const nextAccId =
+        typeof parsed.activeAccountId === 'string' &&
+        nextAccounts.some((a) => a.id === parsed.activeAccountId)
+          ? parsed.activeAccountId
+          : nextAccounts[0].id;
+      setActiveAccountId(nextAccId);
+      restoredParts++;
+    }
+    if (Array.isArray(parsed.servers)) {
+      setServers(parsed.servers as SavedServer[]);
+      restoredParts++;
+    }
+    if (parsed.javaSettings && typeof parsed.javaSettings === 'object') {
+      setJavaSettings((prev) => ({ ...prev, ...(parsed.javaSettings as Partial<JavaSettings>) }));
+      restoredParts++;
+    }
+    if (parsed.fpsConfig && typeof parsed.fpsConfig === 'object') {
+      setFpsConfig((prev) => ({ ...prev, ...(parsed.fpsConfig as Partial<FpsConfig>) }));
+      restoredParts++;
+    }
+    if (Array.isArray(parsed.modules) && parsed.modules.length > 0) {
+      setModules(parsed.modules as ClientModule[]);
+      restoredParts++;
+    }
+    if (restoredParts === 0) {
+      throw new Error('Bản sao lưu không có dữ liệu hợp lệ để khôi phục.');
+    }
+    showToast('Đã khôi phục dữ liệu Opsidian Client');
+    return `Đã khôi phục thành công ${restoredParts} mục cấu hình từ ${file.name}.`;
+  };
+
+  const handleSelectSwordSkin = (skin: SwordSkin) => {
+    setJavaSettings((prev) => ({ ...prev, swordSkin: skin, swordCursorEnabled: true }));
+    showToast('Đã đổi mẫu thanh kiếm');
+  };
+
+  const handleAddServer = (server: SavedServer) => {
+    setServers((prev) => [server, ...prev]);
+    showToast(`Đã thêm máy chủ ${server.name}`);
+  };
+
+  const handleRemoveServer = (id: string) => {
+    setServers((prev) => prev.filter((s) => s.id !== id));
+    showToast('Đã xóa máy chủ');
+  };
+
+  const handleToggleModule = (id: string) => {
+    setModules((prev) =>
+      prev.map((m) => (m.id === id ? { ...m, enabled: !m.enabled } : m))
+    );
+  };
+
+  const handleUpdateModule = (id: string, patch: Partial<ClientModule>) => {
+    setModules((prev) =>
+      prev.map((m) => (m.id === id ? { ...m, ...patch } : m))
+    );
+  };
+
+  const handleApplyModulePreset = (enabledIds: string[]) => {
+    const enabledSet = new Set(enabledIds);
+    setModules((prev) =>
+      prev.map((m) => ({ ...m, enabled: enabledSet.has(m.id) }))
+    );
+    showToast(`Đã áp dụng preset (${enabledIds.length} module)`);
+  };
+
+  const handleResetModules = () => {
+    setModules(DEFAULT_MODULES.map((m) => ({ ...m })));
+    showToast('Đã đặt lại tất cả module về mặc định');
+  };
+
+  const openDownloadPage = () => {
+    if (window.location.pathname !== '/download') {
+      window.history.pushState({}, '', '/download');
+    }
+    setIsDownloadPage(true);
+    window.scrollTo({ top: 0, behavior: 'smooth' });
+  };
+
+  const closeDownloadPage = () => {
+    if (window.location.pathname === '/download') {
+      window.history.pushState({}, '', '/');
+    }
+    setIsDownloadPage(false);
+    window.scrollTo({ top: 0, behavior: 'smooth' });
+  };
+
+  if (isDownloadPage) {
+    return (
+      <>
+        <SwordCursor
+          enabled={javaSettings.swordCursorEnabled}
+          soundEnabled={javaSettings.swordSoundEnabled}
+          skin={javaSettings.swordSkin || 'opsidian'}
+        />
+        <DownloadPage
+          activeInstance={activeInstance}
+          javaSettings={javaSettings}
+          fpsConfig={fpsConfig}
+          activeAccount={activeAccount}
+          accounts={accounts}
+          servers={servers}
+          enabledModulesCount={modules.filter((m) => m.enabled).length}
+          onBackToLauncher={closeDownloadPage}
+        />
+      </>
+    );
+  }
+
+  return (
+    <div className="relative min-h-screen bg-[#07090b] text-[#f0f4f3] flex flex-col overflow-x-hidden">
+      {/* Subtle Ambient Obsidian Aurora Backdrop */}
+      <div aria-hidden="true" className="pointer-events-none fixed inset-0 z-0 overflow-hidden">
+        <div className="animate-aurora absolute -top-40 left-1/4 h-[520px] w-[520px] rounded-full bg-emerald-500/8 blur-[120px]" />
+        <div
+          className="animate-aurora absolute bottom-0 right-1/6 h-[460px] w-[460px] rounded-full bg-violet-600/10 blur-[120px]"
+          style={{ animationDelay: '-6s' }}
+        />
+      </div>
+
+      {/* Custom Opsidian Sword Cursor */}
+      <SwordCursor
+        enabled={javaSettings.swordCursorEnabled}
+        soundEnabled={javaSettings.swordSoundEnabled}
+        skin={javaSettings.swordSkin || 'opsidian'}
+      />
+
+      {/* Global Ctrl+K Command Palette */}
+      <CommandPalette
+        open={paletteOpen}
+        onClose={() => setPaletteOpen(false)}
+        instances={instances}
+        onNavigate={setActiveView}
+        onSelectInstance={setActiveInstanceId}
+        onSelectSwordSkin={handleSelectSwordSkin}
+        onOpenCrashAnalyzer={() => setCrashOpen(true)}
+        onOpenDownloadPage={openDownloadPage}
+      />
+
+      {/* Crash Log Analyzer Modal */}
+      <CrashAnalyzerModal
+        open={crashOpen}
+        activeInstance={activeInstance}
+        onClose={() => setCrashOpen(false)}
+        onFixJavaTarget={(target) =>
+          setJavaSettings((prev) => ({ ...prev, javaTarget: target }))
+        }
+        onBumpRam={(nextRam) => handleUpdateInstanceRam(activeInstance.id, nextRam)}
+        onInstallMod={handleInstallMod}
+      />
+
+      <TopNav
+        activeView={activeView}
+        onSelectView={setActiveView}
+        activeAccount={activeAccount}
+        totalModsCount={activeInstance.mods.length}
+        instancesCount={instances.length}
+        swordCursorEnabled={javaSettings.swordCursorEnabled}
+        swordSoundEnabled={javaSettings.swordSoundEnabled}
+        lang={lang}
+        onChangeLang={setLang}
+        onToggleSwordCursor={() =>
+          setJavaSettings((prev) => ({
+            ...prev,
+            swordCursorEnabled: !prev.swordCursorEnabled,
+          }))
+        }
+        onToggleSwordSound={() =>
+          setJavaSettings((prev) => ({
+            ...prev,
+            swordSoundEnabled: !prev.swordSoundEnabled,
+          }))
+        }
+        onOpenCommandPalette={() => setPaletteOpen(true)}
+        onOpenDownloadPage={openDownloadPage}
+      />
+
+      <div className="relative z-10 flex-1 min-w-0 flex flex-col">
+        <main className="flex-1 px-4 sm:px-6 lg:px-8 py-6 lg:py-8 max-w-[1440px] w-full mx-auto">
+          {activeView === 'home' && (
+            <HomeView
+              instances={instances}
+              activeInstance={activeInstance}
+              javaSettings={javaSettings}
+              fpsConfig={fpsConfig}
+              activeAccount={activeAccount}
+              lang={lang}
+              onSelectInstance={setActiveInstanceId}
+              onNavigate={setActiveView}
+              onToggleMod={handleToggleMod}
+              onRemoveMod={handleRemoveMod}
+              onInstallMod={handleInstallMod}
+              onSetAllModsEnabled={handleSetAllModsEnabled}
+              onFixJavaTarget={(target) =>
+                setJavaSettings((prev) => ({ ...prev, javaTarget: target }))
+              }
+              onOpenCrashAnalyzer={() => setCrashOpen(true)}
+            />
+          )}
+
+          {activeView === 'instances' && (
+            <InstancesView
+              instances={instances}
+              activeInstanceId={activeInstance.id}
+              mcVersions={mcVersions}
+              includeSnapshots={includeSnapshots}
+              onToggleSnapshots={setIncludeSnapshots}
+              onSelectInstance={setActiveInstanceId}
+              onCreateInstance={handleCreateInstance}
+              onUpdateInstance={handleUpdateInstance}
+              onCloneInstance={handleCloneInstance}
+              onDeleteInstance={handleDeleteInstance}
+              onNavigate={setActiveView}
+            />
+          )}
+
+          {activeView === 'modules' && (
+            <ModulesView
+              modules={modules}
+              onToggleModule={handleToggleModule}
+              onUpdateModule={handleUpdateModule}
+              onApplyPreset={handleApplyModulePreset}
+              onResetModules={handleResetModules}
+            />
+          )}
+
+          {activeView === 'gameui' && (
+            <VanillaGameUIView
+              activeInstance={activeInstance}
+              activeAccount={activeAccount}
+              servers={servers}
+              modules={modules}
+              uiTheme={javaSettings.mcUiTheme || 'obsidian_emerald'}
+              lang={lang}
+              onChangeLang={setLang}
+              onChangeUiTheme={(theme) =>
+                setJavaSettings((prev) => ({ ...prev, mcUiTheme: theme }))
+              }
+              onNavigate={setActiveView}
+              onOpenDownloadPage={openDownloadPage}
+              onOpenCrashAnalyzer={() => setCrashOpen(true)}
+            />
+          )}
+
+          {activeView === 'browse' && (
+            <ModBrowserView
+              activeInstance={activeInstance}
+              mcVersions={mcVersions}
+              onInstallMod={handleInstallMod}
+              onImportManifestMods={handleImportManifestMods}
+            />
+          )}
+
+          {activeView === 'fps' && (
+            <FpsOptimizerView
+              activeInstance={activeInstance}
+              fpsConfig={fpsConfig}
+              onChangeFpsConfig={setFpsConfig}
+              onInstallMod={handleInstallMod}
+            />
+          )}
+
+          {activeView === 'servers' && (
+            <ServersView
+              servers={servers}
+              onAddServer={handleAddServer}
+              onRemoveServer={handleRemoveServer}
+            />
+          )}
+
+          {activeView === 'accounts' && (
+            <AccountsView
+              accounts={accounts}
+              activeAccountId={activeAccount.id}
+              onSelectAccount={handleSelectAccount}
+              onAddAccount={handleAddAccount}
+              onDeleteAccount={handleDeleteAccount}
+            />
+          )}
+
+          {activeView === 'java' && (
+            <JavaSettingsView
+              settings={javaSettings}
+              fpsConfig={fpsConfig}
+              activeInstance={activeInstance}
+              activeAccount={activeAccount}
+              onChange={setJavaSettings}
+              onUpdateInstanceRam={handleUpdateInstanceRam}
+              onExportBackup={handleExportBackup}
+              onImportBackup={handleImportBackup}
+            />
+          )}
+
+          {activeView === 'export' && (
+            <ExportClientView
+              activeInstance={activeInstance}
+              javaSettings={javaSettings}
+              fpsConfig={fpsConfig}
+              activeAccount={activeAccount}
+              accounts={accounts}
+              servers={servers}
+              onToggleMod={handleToggleMod}
+              onRemoveMod={handleRemoveMod}
+              onOpenDownloadPage={openDownloadPage}
+            />
+          )}
+        </main>
+      </div>
+
+      {toast && (
+        <div
+          role="status"
+          className="fixed bottom-5 right-5 z-50 rounded-lg border border-emerald-500/40 bg-[#101c1a]/95 backdrop-blur px-4 py-2.5 text-sm font-medium text-emerald-200 shadow-lg animate-ops-modal"
+        >
+          {toast}
+        </div>
+      )}
+    </div>
+  );
+}
