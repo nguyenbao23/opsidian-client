@@ -1,0 +1,550 @@
+import { useEffect, useMemo, useState } from 'react';
+import {
+  ArrowRight,
+  ArrowUpCircle,
+  CheckCircle2,
+  Download,
+  ExternalLink,
+  Loader2,
+  RefreshCw,
+  Sparkles,
+  X,
+} from 'lucide-react';
+import type { ClientUpdateInfo, InstalledMod, MinecraftInstance } from '../types';
+import { checkClientUpdate, fetchProjectVersions } from '../lib/api';
+import {
+  APP_VERSION,
+  compareMcVersionDesc,
+  findNewerPatchInSeries,
+  getVersionArtwork,
+  getVersionEraTitle,
+  LOADER_LABELS,
+} from '../lib/constants';
+import { loadUpdateRepo, saveUpdateRepo } from '../lib/storage';
+import { SafeImage } from './SafeImage';
+
+interface VersionUpdateModalProps {
+  open: boolean;
+  initialTab?: 'mc' | 'client';
+  instances: MinecraftInstance[];
+  targetInstanceId: string;
+  mcVersions: string[];
+  onClose: () => void;
+  onSelectTargetInstance: (id: string) => void;
+  onUpgradeInstance: (
+    instanceId: string,
+    newMcVersion: string,
+    updatedMods: InstalledMod[],
+    coverImage: string
+  ) => void;
+}
+
+export function VersionUpdateModal({
+  open,
+  initialTab = 'mc',
+  instances,
+  targetInstanceId,
+  mcVersions,
+  onClose,
+  onSelectTargetInstance,
+  onUpgradeInstance,
+}: VersionUpdateModalProps) {
+  const [tab, setTab] = useState<'mc' | 'client'>(initialTab);
+  const [selectedVer, setSelectedVer] = useState('');
+  const [updateMods, setUpdateMods] = useState(true);
+  const [upgrading, setUpgrading] = useState(false);
+  const [progressText, setProgressText] = useState('');
+  const [progressPct, setProgressPct] = useState(0);
+  const [resultMsg, setResultMsg] = useState('');
+  const [errorMsg, setErrorMsg] = useState('');
+
+  // Client release update state
+  const [repoInput, setRepoInput] = useState(() => loadUpdateRepo());
+  const [checkingClient, setCheckingClient] = useState(false);
+  const [clientInfo, setClientInfo] = useState<ClientUpdateInfo | null>(null);
+  const [clientErr, setClientErr] = useState('');
+
+  const instance = useMemo(
+    () => instances.find((i) => i.id === targetInstanceId) || instances[0],
+    [instances, targetInstanceId]
+  );
+
+  const newerInSeries = useMemo(
+    () => (instance ? findNewerPatchInSeries(instance.mcVersion, mcVersions) : null),
+    [instance, mcVersions]
+  );
+
+  const latestOverall = mcVersions[0] || '26.4.1';
+  const hasNewerOverall =
+    instance && compareMcVersionDesc(latestOverall, instance.mcVersion) < 0;
+
+  useEffect(() => {
+    if (open) {
+      setTab(initialTab);
+      setResultMsg('');
+      setErrorMsg('');
+      setProgressText('');
+      setProgressPct(0);
+      setClientErr('');
+    }
+  }, [open, initialTab]);
+
+  useEffect(() => {
+    if (!instance) return;
+    if (newerInSeries) {
+      setSelectedVer(newerInSeries);
+    } else if (hasNewerOverall) {
+      setSelectedVer(latestOverall);
+    } else {
+      setSelectedVer(instance.mcVersion);
+    }
+  }, [instance, newerInSeries, hasNewerOverall, latestOverall]);
+
+  if (!open || !instance) return null;
+
+  const versionOptions = mcVersions.includes(instance.mcVersion)
+    ? mcVersions
+    : [instance.mcVersion, ...mcVersions];
+
+  const handleRunMcUpgrade = async () => {
+    if (!selectedVer) return;
+    setUpgrading(true);
+    setResultMsg('');
+    setErrorMsg('');
+    setProgressPct(8);
+    setProgressText(`Đang chuẩn bị cập nhật ${instance.name} sang MC ${selectedVer}...`);
+
+    try {
+      let nextMods: InstalledMod[] = instance.mods.map((m) => ({ ...m }));
+      let upgradedModsCount = 0;
+      let skippedModsCount = 0;
+
+      if (updateMods && nextMods.length > 0) {
+        const loader = instance.loader === 'vanilla' ? undefined : instance.loader;
+        const modrinthIndexes = nextMods
+          .map((m, idx) => ({ m, idx }))
+          .filter(({ m }) => m.source === 'modrinth' && Boolean(m.projectId));
+
+        for (let i = 0; i < modrinthIndexes.length; i++) {
+          const { m, idx } = modrinthIndexes[i];
+          setProgressText(`Đang cập nhật mod (${i + 1}/${modrinthIndexes.length}): ${m.title}...`);
+          setProgressPct(Math.round(12 + ((i + 1) / Math.max(1, modrinthIndexes.length)) * 80));
+          try {
+            const versions = await fetchProjectVersions('modrinth', m.projectId, selectedVer, loader);
+            const best = versions[0];
+            if (best) {
+              nextMods[idx] = {
+                ...m,
+                id: `modrinth:${m.projectId}:${best.id}`,
+                versionId: best.id,
+                versionNumber: best.versionNumber,
+                fileName: best.fileName,
+                downloadUrl: best.downloadUrl,
+                fileSize: best.fileSize,
+                sha1: best.sha1,
+                sha512: best.sha512,
+                installedAt: new Date().toISOString(),
+              };
+              upgradedModsCount++;
+            } else {
+              skippedModsCount++;
+            }
+          } catch {
+            skippedModsCount++;
+          }
+        }
+      }
+
+      const nextCover = getVersionArtwork(selectedVer);
+      onUpgradeInstance(instance.id, selectedVer, nextMods, nextCover);
+      setProgressPct(100);
+      setProgressText('Hoàn tất cập nhật!');
+      setResultMsg(
+        updateMods && instance.mods.length > 0
+          ? `Đã cập nhật "${instance.name}" sang Minecraft ${selectedVer} · Tự động cập nhật ${upgradedModsCount} mod tương thích${skippedModsCount > 0 ? ` (${skippedModsCount} mod giữ nguyên do chưa có bản cho ${selectedVer})` : ''}.`
+          : `Đã cập nhật "${instance.name}" sang Minecraft ${selectedVer}.`
+      );
+    } catch (err) {
+      setErrorMsg(err instanceof Error ? err.message : 'Cập nhật phiên bản thất bại.');
+    } finally {
+      setUpgrading(false);
+    }
+  };
+
+  const handleCheckClient = async () => {
+    setCheckingClient(true);
+    setClientErr('');
+    setClientInfo(null);
+    const trimmed = repoInput.trim();
+    saveUpdateRepo(trimmed);
+    try {
+      const info = await checkClientUpdate(APP_VERSION, trimmed);
+      setClientInfo(info);
+    } catch (err) {
+      setClientErr(err instanceof Error ? err.message : 'Không thể kiểm tra bản cập nhật.');
+    } finally {
+      setCheckingClient(false);
+    }
+  };
+
+  const handleReloadWebApp = async () => {
+    try {
+      if ('serviceWorker' in navigator) {
+        const regs = await navigator.serviceWorker.getRegistrations();
+        await Promise.all(regs.map((r) => r.update().catch(() => undefined)));
+      }
+    } catch {
+      // ignore
+    }
+    window.location.reload();
+  };
+
+  return (
+    <div
+      className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-black/78 backdrop-blur-xs"
+      role="dialog"
+      aria-modal="true"
+      aria-label="Cập nhật phiên bản"
+    >
+      <div className="w-full max-w-xl rounded-2xl border border-[#24313d] bg-[#0e1217] overflow-hidden shadow-2xl animate-ops-modal">
+        {/* Header */}
+        <div className="flex items-center justify-between px-6 py-4 border-b border-[#1d2631] bg-[#0b0e12]">
+          <div className="flex items-center gap-2.5">
+            <ArrowUpCircle className="h-5 w-5 text-emerald-400" />
+            <div>
+              <h2 className="font-display text-base sm:text-lg font-bold text-[#f0f4f3]">
+                Cập nhật ngay trong Client
+              </h2>
+              <p className="text-[11px] text-[#7f9499]">
+                Opsidian Client v{APP_VERSION} · Nâng cấp Minecraft &amp; Mod hoặc bản cài mới
+              </p>
+            </div>
+          </div>
+          <button
+            type="button"
+            onClick={onClose}
+            className="p-1.5 rounded-lg text-[#8da2a5] hover:text-white hover:bg-[#1a222b]"
+            aria-label="Đóng"
+          >
+            <X className="h-5 w-5" />
+          </button>
+        </div>
+
+        {/* Mode Switcher */}
+        <div className="px-6 pt-4">
+          <div className="grid grid-cols-2 gap-1.5 p-1 rounded-xl bg-[#090c10] border border-[#1d252f]">
+            <button
+              type="button"
+              onClick={() => setTab('mc')}
+              className={`px-3 py-2 rounded-lg text-xs font-semibold transition-colors ${
+                tab === 'mc'
+                  ? 'bg-emerald-500 text-[#061510]'
+                  : 'text-[#9ab0b3] hover:text-white'
+              }`}
+            >
+              Phiên bản Minecraft &amp; Mod
+            </button>
+            <button
+              type="button"
+              onClick={() => setTab('client')}
+              className={`px-3 py-2 rounded-lg text-xs font-semibold transition-colors ${
+                tab === 'client'
+                  ? 'bg-violet-500 text-white'
+                  : 'text-[#9ab0b3] hover:text-white'
+              }`}
+            >
+              Cập nhật Opsidian Client
+            </button>
+          </div>
+        </div>
+
+        <div className="p-6 space-y-4">
+          {tab === 'mc' ? (
+            <>
+              {/* Instance picker */}
+              <div>
+                <label className="block text-xs font-medium text-[#9fb2b5] mb-1.5">
+                  Chọn hồ sơ muốn cập nhật
+                </label>
+                <select
+                  value={instance.id}
+                  onChange={(e) => onSelectTargetInstance(e.target.value)}
+                  disabled={upgrading}
+                  className="w-full rounded-lg border border-[#26313d] bg-[#090c10] px-3 py-2.5 text-sm text-[#f0f4f3] focus:border-emerald-500 focus:outline-none"
+                >
+                  {instances.map((inst) => (
+                    <option key={inst.id} value={inst.id}>
+                      {inst.name} — MC {inst.mcVersion} ({LOADER_LABELS[inst.loader]}, {inst.mods.length} mod)
+                    </option>
+                  ))}
+                </select>
+              </div>
+
+              {/* Quick upgrade preview */}
+              <div className="flex items-center gap-3.5 rounded-xl border border-[#1f2934] bg-[#090c10] p-3.5">
+                <SafeImage
+                  src={getVersionArtwork(selectedVer || instance.mcVersion)}
+                  alt={selectedVer}
+                  className="h-14 w-11 rounded-lg object-cover shrink-0 border border-[#2b3947]"
+                  fallbackClassName="h-14 w-11 rounded-lg shrink-0"
+                />
+                <div className="min-w-0 flex-1 space-y-1">
+                  <div className="flex flex-wrap items-center gap-2 text-sm font-mono font-semibold tabular-nums">
+                    <span className="text-[#9cb1b5]">MC {instance.mcVersion}</span>
+                    <ArrowRight className="h-3.5 w-3.5 text-emerald-400" />
+                    <span className="text-emerald-300">MC {selectedVer || instance.mcVersion}</span>
+                  </div>
+                  <div className="text-xs text-[#7e9398]">
+                    {getVersionEraTitle(selectedVer || instance.mcVersion)} · {LOADER_LABELS[instance.loader]}
+                  </div>
+                </div>
+              </div>
+
+              {/* Smart shortcuts */}
+              <div className="flex flex-wrap gap-2">
+                {newerInSeries && (
+                  <button
+                    type="button"
+                    disabled={upgrading}
+                    onClick={() => setSelectedVer(newerInSeries)}
+                    className={`inline-flex items-center gap-1.5 rounded-lg border px-3 py-1.5 text-xs font-medium transition-colors ${
+                      selectedVer === newerInSeries
+                        ? 'border-emerald-500/60 bg-emerald-500/15 text-emerald-300'
+                        : 'border-[#26313d] bg-[#131922] text-[#c5d4d6] hover:border-emerald-500/40'
+                    }`}
+                  >
+                    <Sparkles className="h-3.5 w-3.5" />
+                    <span>Bản mới nhất cùng dòng: {newerInSeries}</span>
+                  </button>
+                )}
+                {hasNewerOverall && latestOverall !== newerInSeries && (
+                  <button
+                    type="button"
+                    disabled={upgrading}
+                    onClick={() => setSelectedVer(latestOverall)}
+                    className={`inline-flex items-center gap-1.5 rounded-lg border px-3 py-1.5 text-xs font-medium transition-colors ${
+                      selectedVer === latestOverall
+                        ? 'border-violet-500/60 bg-violet-500/15 text-violet-300'
+                        : 'border-[#26313d] bg-[#131922] text-[#c5d4d6] hover:border-violet-500/40'
+                    }`}
+                  >
+                    <ArrowUpCircle className="h-3.5 w-3.5" />
+                    <span>Mới nhất từ Mojang: {latestOverall}</span>
+                  </button>
+                )}
+              </div>
+
+              {/* Manual version dropdown */}
+              <div>
+                <label className="block text-xs font-medium text-[#9fb2b5] mb-1.5">
+                  Hoặc chọn phiên bản đích bất kỳ
+                </label>
+                <select
+                  value={selectedVer}
+                  onChange={(e) => setSelectedVer(e.target.value)}
+                  disabled={upgrading}
+                  className="w-full rounded-lg border border-[#26313d] bg-[#090c10] px-3 py-2.5 text-sm font-mono text-[#f0f4f3] focus:border-emerald-500 focus:outline-none tabular-nums"
+                >
+                  {versionOptions.map((ver) => (
+                    <option key={ver} value={ver}>
+                      {ver}
+                      {ver === instance.mcVersion ? ' (hiện tại)' : ''}
+                    </option>
+                  ))}
+                </select>
+              </div>
+
+              {/* Auto-update mods option */}
+              <label className="flex items-start gap-2.5 rounded-lg border border-[#1d2732] bg-[#0b1015] p-3 cursor-pointer">
+                <input
+                  type="checkbox"
+                  checked={updateMods}
+                  disabled={upgrading}
+                  onChange={(e) => setUpdateMods(e.target.checked)}
+                  className="mt-0.5 h-4 w-4 accent-emerald-500 shrink-0"
+                />
+                <span className="text-xs text-[#c7d6d8] leading-relaxed">
+                  Tự động kiểm tra và cập nhật <strong className="text-white">{instance.mods.length} mod</strong> (Modrinth) sang bản tương thích với MC {selectedVer}.
+                </span>
+              </label>
+
+              {upgrading && (
+                <div className="space-y-1.5">
+                  <div className="flex items-center justify-between text-xs text-emerald-300">
+                    <span className="inline-flex items-center gap-2 truncate">
+                      <Loader2 className="h-3.5 w-3.5 animate-spin shrink-0" />
+                      <span className="truncate">{progressText}</span>
+                    </span>
+                    <span className="font-mono tabular-nums">{progressPct}%</span>
+                  </div>
+                  <div className="h-2 rounded-full bg-[#1a222b] overflow-hidden">
+                    <div
+                      className="h-full bg-gradient-to-r from-emerald-500 to-teal-300 transition-all duration-300"
+                      style={{ width: `${progressPct}%` }}
+                    />
+                  </div>
+                </div>
+              )}
+
+              {resultMsg && (
+                <div className="flex items-start gap-2 rounded-lg border border-emerald-500/35 bg-emerald-500/10 px-3.5 py-2.5 text-xs text-emerald-200 leading-relaxed">
+                  <CheckCircle2 className="h-4 w-4 shrink-0 mt-0.5 text-emerald-400" />
+                  <span>{resultMsg}</span>
+                </div>
+              )}
+
+              {errorMsg && (
+                <div className="rounded-lg border border-rose-500/35 bg-rose-500/10 px-3.5 py-2.5 text-xs text-rose-200">
+                  {errorMsg}
+                </div>
+              )}
+
+              <div className="flex items-center justify-end gap-2.5 pt-2 border-t border-[#1d2631]">
+                <button
+                  type="button"
+                  onClick={onClose}
+                  className="px-4 py-2 rounded-lg text-sm font-medium text-[#9cb0b4] hover:text-white hover:bg-[#1a222b]"
+                >
+                  Đóng
+                </button>
+                <button
+                  type="button"
+                  onClick={handleRunMcUpgrade}
+                  disabled={upgrading || !selectedVer}
+                  className="ops-cta-sheen inline-flex items-center gap-2 px-5 py-2 rounded-lg bg-emerald-500 hover:bg-emerald-400 disabled:opacity-60 text-sm font-semibold text-[#061510]"
+                >
+                  {upgrading ? (
+                    <Loader2 className="h-4 w-4 animate-spin" />
+                  ) : (
+                    <ArrowUpCircle className="h-4 w-4" />
+                  )}
+                  <span>
+                    {selectedVer === instance.mcVersion
+                      ? 'Làm mới & cập nhật mod'
+                      : `Cập nhật lên ${selectedVer}`}
+                  </span>
+                </button>
+              </div>
+            </>
+          ) : (
+            <>
+              <div className="rounded-xl border border-[#1f2934] bg-[#090c10] p-4 flex items-center justify-between gap-3">
+                <div>
+                  <div className="text-xs text-[#80959a]">Phiên bản hiện tại</div>
+                  <div className="font-display text-xl font-bold text-white font-mono tabular-nums">
+                    v{APP_VERSION}
+                  </div>
+                </div>
+                <button
+                  type="button"
+                  onClick={handleReloadWebApp}
+                  className="inline-flex items-center gap-1.5 rounded-lg border border-[#2a3848] bg-[#131922] hover:bg-[#1b2430] px-3 py-2 text-xs font-semibold text-[#dce7e8] transition-colors"
+                >
+                  <RefreshCw className="h-3.5 w-3.5" />
+                  <span>Tải lại bản web mới</span>
+                </button>
+              </div>
+
+              <div className="space-y-2">
+                <label className="block text-xs font-medium text-[#9fb2b5]">
+                  Kho GitHub Releases (dùng để kiểm tra bản .exe mới)
+                </label>
+                <div className="flex gap-2">
+                  <input
+                    type="text"
+                    value={repoInput}
+                    onChange={(e) => setRepoInput(e.target.value)}
+                    placeholder="Ví dụ: ten-tai-khoan/opsidian-client"
+                    className="flex-1 rounded-lg border border-[#26313d] bg-[#090c10] px-3.5 py-2.5 text-sm font-mono text-[#f0f4f3] placeholder:text-[#5c6f75] focus:border-violet-500 focus:outline-none"
+                  />
+                  <button
+                    type="button"
+                    onClick={handleCheckClient}
+                    disabled={checkingClient}
+                    className="inline-flex items-center gap-2 rounded-lg bg-violet-500 hover:bg-violet-400 disabled:opacity-60 px-4 py-2.5 text-xs font-semibold text-white whitespace-nowrap shrink-0"
+                  >
+                    {checkingClient ? (
+                      <Loader2 className="h-3.5 w-3.5 animate-spin" />
+                    ) : (
+                      <RefreshCw className="h-3.5 w-3.5" />
+                    )}
+                    <span>Kiểm tra</span>
+                  </button>
+                </div>
+                <p className="text-[11px] text-[#748a90]">
+                  Mỗi khi bạn đẩy tag mới (vd: <code className="text-[#c5d4d6]">v1.0.1</code>) lên GitHub, workflow sẽ tự động build file <code className="text-[#c5d4d6]">.exe</code> gắn icon Opsidian mới và hiện thông báo cập nhật ngay tại đây.
+                </p>
+              </div>
+
+              {clientErr && (
+                <div className="rounded-lg border border-amber-500/35 bg-amber-500/10 px-3.5 py-2.5 text-xs text-amber-200 leading-relaxed">
+                  {clientErr}
+                </div>
+              )}
+
+              {clientInfo && (
+                <div
+                  className={`rounded-xl border p-4 space-y-3 ${
+                    clientInfo.hasUpdate
+                      ? 'border-emerald-500/45 bg-emerald-500/10'
+                      : 'border-[#22303e] bg-[#0b1015]'
+                  }`}
+                >
+                  <div className="flex items-start justify-between gap-3">
+                    <div>
+                      <div className="font-display text-sm font-bold text-white">
+                        {clientInfo.hasUpdate
+                          ? `Có bản mới: v${clientInfo.latestVersion}`
+                          : `Bạn đang dùng bản mới nhất (v${clientInfo.currentVersion})`}
+                      </div>
+                      <div className="text-xs text-[#95aab0] mt-0.5">
+                        {clientInfo.releaseName}
+                        {clientInfo.publishedAt
+                          ? ` · ${new Date(clientInfo.publishedAt).toLocaleDateString('vi-VN')}`
+                          : ''}
+                      </div>
+                    </div>
+                    {clientInfo.hasUpdate && (
+                      <span className="text-[11px] font-bold text-emerald-300 shrink-0">
+                        Mới
+                      </span>
+                    )}
+                  </div>
+
+                  {clientInfo.notes && (
+                    <pre className="max-h-28 overflow-y-auto whitespace-pre-wrap rounded-lg bg-black/35 p-2.5 text-[11px] text-[#c8d7da] font-sans">
+                      {clientInfo.notes}
+                    </pre>
+                  )}
+
+                  <div className="flex flex-wrap items-center gap-2">
+                    {clientInfo.downloadUrl && (
+                      <a
+                        href={clientInfo.downloadUrl}
+                        target="_blank"
+                        rel="noopener noreferrer"
+                        className="inline-flex items-center gap-1.5 rounded-lg bg-emerald-500 hover:bg-emerald-400 px-3.5 py-2 text-xs font-semibold text-[#061510]"
+                      >
+                        <Download className="h-3.5 w-3.5" />
+                        <span>Tải {clientInfo.downloadFileName || 'bản cập nhật (.exe)'}</span>
+                      </a>
+                    )}
+                    <a
+                      href={clientInfo.releaseUrl}
+                      target="_blank"
+                      rel="noopener noreferrer"
+                      className="inline-flex items-center gap-1.5 rounded-lg border border-[#2c3b4b] bg-[#131922] hover:bg-[#1c2633] px-3.5 py-2 text-xs font-medium text-[#d7e2e4]"
+                    >
+                      <ExternalLink className="h-3.5 w-3.5" />
+                      <span>Xem trên GitHub</span>
+                    </a>
+                  </div>
+                </div>
+              )}
+            </>
+          )}
+        </div>
+      </div>
+    </div>
+  );
+}

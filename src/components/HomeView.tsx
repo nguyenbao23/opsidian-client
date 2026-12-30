@@ -2,6 +2,7 @@ import { useState } from 'react';
 import {
   AlertTriangle,
   ArrowRight,
+  ArrowUpCircle,
   Download,
   ExternalLink,
   Gauge,
@@ -55,6 +56,8 @@ interface HomeViewProps {
   onSetAllModsEnabled: (instanceId: string, enabled: boolean) => void;
   onFixJavaTarget: (javaTarget: '21' | '17' | '8') => void;
   onOpenCrashAnalyzer: () => void;
+  newerPatchVersion?: string | null;
+  onOpenUpdater: () => void;
 }
 
 export function HomeView({
@@ -75,6 +78,8 @@ export function HomeView({
   onSetAllModsEnabled,
   onFixJavaTarget,
   onOpenCrashAnalyzer,
+  newerPatchVersion,
+  onOpenUpdater,
 }: HomeViewProps) {
   const t = TRANSLATIONS[lang];
   const [selectedNews, setSelectedNews] = useState<NewsItem | null>(null);
@@ -321,6 +326,19 @@ export function HomeView({
             >
               <Gauge className="h-4 w-4 text-violet-400" />
               <span>{t.common.fpsBoost}</span>
+            </button>
+
+            <button
+              type="button"
+              onClick={onOpenUpdater}
+              className={`inline-flex items-center gap-2 px-4 py-2.5 rounded-lg border text-sm font-medium transition-colors whitespace-nowrap shrink-0 ${
+                newerPatchVersion
+                  ? 'bg-emerald-500/18 hover:bg-emerald-500/28 border-emerald-400/50 text-emerald-200'
+                  : 'bg-[#141922]/90 hover:bg-[#1e2634] border-[#2f3d4d] text-[#eef4f3]'
+              }`}
+            >
+              <ArrowUpCircle className="h-4 w-4 text-emerald-400" />
+              <span>{newerPatchVersion ? `Cập nhật ${newerPatchVersion}` : 'Cập nhật'}</span>
             </button>
 
             <button

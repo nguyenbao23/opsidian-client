@@ -17,7 +17,7 @@ import {
   X,
 } from 'lucide-react';
 import type { NavView, PlayerAccount } from '../types';
-import { ASSETS } from '../lib/constants';
+import { resolveAccountAvatar } from '../lib/constants';
 import { SafeImage } from './SafeImage';
 import { PWAInstallButton } from './PWAInstallButton';
 
@@ -202,11 +202,7 @@ export function Sidebar({
           className="w-full flex items-center gap-3 rounded-lg p-2 text-left hover:bg-[#141920] transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-emerald-500"
         >
           <SafeImage
-            src={
-              activeAccount.type === 'elyby'
-                ? activeAccount.skinUrl || ASSETS.playerAvatar
-                : ASSETS.playerAvatar
-            }
+            src={resolveAccountAvatar(activeAccount)}
             alt={activeAccount.username}
             className="h-10 w-10 rounded-lg object-cover shrink-0 bg-[#1a222b]"
             fallbackClassName="h-10 w-10 rounded-lg shrink-0"

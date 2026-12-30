@@ -1,8 +1,8 @@
-import { useState } from 'react';
-import { Check, Loader2, ShieldCheck, Shuffle, Trash2, UserPlus } from 'lucide-react';
+import { useRef, useState } from 'react';
+import { Camera, Check, Loader2, RotateCcw, ShieldCheck, Shuffle, Trash2, UserPlus } from 'lucide-react';
 import type { PlayerAccount } from '../types';
 import { authenticateElyBy } from '../lib/api';
-import { ASSETS, generateOfflineUuid, RANDOM_GAMER_NAMES } from '../lib/constants';
+import { generateOfflineUuid, RANDOM_GAMER_NAMES, resolveAccountAvatar } from '../lib/constants';
 import { SafeImage } from './SafeImage';
 
 interface AccountsViewProps {
@@ -10,6 +10,7 @@ interface AccountsViewProps {
   activeAccountId: string;
   onSelectAccount: (id: string) => void;
   onAddAccount: (account: PlayerAccount) => void;
+  onUpdateAccount: (id: string, patch: Partial<PlayerAccount>) => void;
   onDeleteAccount: (id: string) => void;
 }
 
@@ -18,6 +19,7 @@ export function AccountsView({
   activeAccountId,
   onSelectAccount,
   onAddAccount,
+  onUpdateAccount,
   onDeleteAccount,
 }: AccountsViewProps) {
   const [tab, setTab] = useState<'crack' | 'elyby'>('crack');
@@ -28,6 +30,52 @@ export function AccountsView({
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState('');
   const [notice, setNotice] = useState('');
+  const fileInputRef = useRef<HTMLInputElement | null>(null);
+  const [avatarTargetId, setAvatarTargetId] = useState<string | null>(null);
+
+  const handleTriggerAvatarUpload = (accountId: string) => {
+    setAvatarTargetId(accountId);
+    fileInputRef.current?.click();
+  };
+
+  const handleAvatarFileSelected = (e: React.ChangeEvent<HTMLInputElement>) => {
+    const file = e.target.files?.[0];
+    e.target.value = '';
+    if (!file || !avatarTargetId) return;
+    if (!file.type.startsWith('image/')) {
+      setError('Vui lòng chọn tệp hình ảnh (PNG, JPG, WebP).');
+      return;
+    }
+    const reader = new FileReader();
+    reader.onload = () => {
+      const dataUrl = typeof reader.result === 'string' ? reader.result : '';
+      if (!dataUrl) return;
+      const img = new Image();
+      img.onload = () => {
+        const size = 128;
+        const canvas = document.createElement('canvas');
+        canvas.width = size;
+        canvas.height = size;
+        const ctx = canvas.getContext('2d');
+        if (!ctx) return;
+        const minSide = Math.min(img.width, img.height);
+        const sx = (img.width - minSide) / 2;
+        const sy = (img.height - minSide) / 2;
+        ctx.drawImage(img, sx, sy, minSide, minSide, 0, 0, size, size);
+        const compressed = canvas.toDataURL('image/png', 0.9);
+        onUpdateAccount(avatarTargetId, { avatarUrl: compressed });
+        setError('');
+        setNotice('Đã cập nhật avatar tài khoản.');
+        setAvatarTargetId(null);
+      };
+      img.onerror = () => {
+        setError('Không thể đọc tệp ảnh này.');
+        setAvatarTargetId(null);
+      };
+      img.src = dataUrl;
+    };
+    reader.readAsDataURL(file);
+  };
 
   const handleAddCrack = (e: React.FormEvent) => {
     e.preventDefault();
@@ -266,6 +314,15 @@ export function AccountsView({
         )}
       </section>
 
+      {/* Hidden file input for avatar uploads */}
+      <input
+        ref={fileInputRef}
+        type="file"
+        accept="image/png,image/jpeg,image/webp,image/gif"
+        className="hidden"
+        onChange={handleAvatarFileSelected}
+      />
+
       {/* Account List */}
       <section className="space-y-3">
         <h2 className="font-display text-lg font-semibold text-[#f0f4f3]">
@@ -287,13 +344,24 @@ export function AccountsView({
                 }`}
               >
                 <div className="flex items-center gap-3.5 min-w-0">
-                  <SafeImage
-                    src={acc.type === 'elyby' ? acc.skinUrl || ASSETS.playerAvatar : ASSETS.playerAvatar}
-                    alt={acc.username}
-                    className="h-12 w-12 rounded-lg object-cover shrink-0 bg-[#192028]"
-                    fallbackClassName="h-12 w-12 rounded-lg shrink-0"
-                    fallbackLabel={acc.username}
-                  />
+                  <div className="relative group/avatar shrink-0">
+                    <SafeImage
+                      src={resolveAccountAvatar(acc)}
+                      alt={acc.username}
+                      className="h-12 w-12 rounded-lg object-cover bg-[#192028]"
+                      fallbackClassName="h-12 w-12 rounded-lg"
+                      fallbackLabel={acc.username}
+                    />
+                    <button
+                      type="button"
+                      onClick={() => handleTriggerAvatarUpload(acc.id)}
+                      title="Đổi avatar"
+                      aria-label={`Đổi avatar cho ${acc.username}`}
+                      className="absolute inset-0 flex items-center justify-center rounded-lg bg-black/60 text-white opacity-0 group-hover/avatar:opacity-100 focus-visible:opacity-100 transition-opacity"
+                    >
+                      <Camera className="h-4 w-4" />
+                    </button>
+                  </div>
                   <div className="min-w-0">
                     <div className="flex items-center gap-2">
                       <span className="font-display font-semibold text-base text-[#f0f4f3] truncate">
@@ -318,6 +386,29 @@ export function AccountsView({
                 </div>
 
                 <div className="flex items-center gap-1.5 shrink-0">
+                  <button
+                    type="button"
+                    onClick={() => handleTriggerAvatarUpload(acc.id)}
+                    className="p-2 rounded-md text-[#8da1a6] hover:text-emerald-400 hover:bg-[#162320] transition-colors"
+                    title="Đổi avatar"
+                    aria-label={`Đổi avatar ${acc.username}`}
+                  >
+                    <Camera className="h-4 w-4" />
+                  </button>
+                  {acc.avatarUrl && (
+                    <button
+                      type="button"
+                      onClick={() => {
+                        onUpdateAccount(acc.id, { avatarUrl: undefined });
+                        setNotice('Đã đặt lại avatar mặc định Opsidian.');
+                      }}
+                      className="p-2 rounded-md text-[#8da1a6] hover:text-amber-300 hover:bg-[#231f16] transition-colors"
+                      title="Đặt lại avatar mặc định"
+                      aria-label={`Đặt lại avatar ${acc.username}`}
+                    >
+                      <RotateCcw className="h-3.5 w-3.5" />
+                    </button>
+                  )}
                   <button
                     type="button"
                     onClick={() => onSelectAccount(acc.id)}

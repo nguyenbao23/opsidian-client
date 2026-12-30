@@ -1,6 +1,7 @@
 import type {
   CatalogItem,
   CatalogVersion,
+  ClientUpdateInfo,
   CurseForgeStatus,
   FpsConfig,
   JavaSettings,
@@ -43,6 +44,23 @@ export async function fetchMojangVersions(
   if (!res.ok) throw new Error('Không thể tải danh sách phiên bản Minecraft.');
   const data = (await res.json()) as { versions?: MojangVersionItem[] };
   return data.versions || [];
+}
+
+export async function checkClientUpdate(
+  currentVersion: string,
+  repo?: string
+): Promise<ClientUpdateInfo> {
+  const url = new URL('/api/client/update', window.location.origin);
+  url.searchParams.set('current', currentVersion);
+  if (repo && repo.trim()) {
+    url.searchParams.set('repo', repo.trim());
+  }
+  const res = await fetch(url.toString());
+  const data = (await res.json()) as ClientUpdateInfo & { error?: string };
+  if (!res.ok) {
+    throw new Error(data.error || 'Không thể kiểm tra bản cập nhật client.');
+  }
+  return data;
 }
 
 export async function fetchCurseForgeStatus(): Promise<CurseForgeStatus> {

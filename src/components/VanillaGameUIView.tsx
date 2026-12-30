@@ -26,7 +26,7 @@ import type {
   SavedServer,
   WalletState,
 } from '../types';
-import { ASSETS, MC_UI_THEMES, STORE_ITEMS } from '../lib/constants';
+import { ASSETS, MC_UI_THEMES, resolveAccountAvatar, STORE_ITEMS } from '../lib/constants';
 import { LANGUAGES, TRANSLATIONS, type LanguageCode } from '../lib/i18n';
 import { SafeImage } from './SafeImage';
 import { StoreItemArt } from './StoreItemArt';
@@ -160,7 +160,7 @@ export function VanillaGameUIView({
             style={{ background: theme.panelBg, borderColor: theme.border }}
           >
             <SafeImage
-              src={activeAccount.type === 'elyby' ? activeAccount.skinUrl || ASSETS.playerAvatar : ASSETS.playerAvatar}
+              src={resolveAccountAvatar(activeAccount)}
               alt={activeAccount.username}
               className="h-6 w-6 rounded object-cover"
               fallbackClassName="h-6 w-6 rounded"

@@ -1,5 +1,6 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
 import {
+  ArrowUpCircle,
   Box,
   Check,
   Coins,
@@ -22,7 +23,7 @@ import {
   VolumeX,
 } from 'lucide-react';
 import type { NavView, PlayerAccount } from '../types';
-import { ASSETS } from '../lib/constants';
+import { ASSETS, resolveAccountAvatar } from '../lib/constants';
 import { LANGUAGES, TRANSLATIONS, type LanguageCode } from '../lib/i18n';
 import { SafeImage } from './SafeImage';
 import { PWAInstallButton } from './PWAInstallButton';
@@ -35,6 +36,7 @@ interface TopNavProps {
   instancesCount: number;
   coins: number;
   unreadFriendsCount: number;
+  hasVersionUpdate: boolean;
   swordCursorEnabled: boolean;
   swordSoundEnabled: boolean;
   lang: LanguageCode;
@@ -42,6 +44,7 @@ interface TopNavProps {
   onToggleSwordCursor: () => void;
   onToggleSwordSound: () => void;
   onOpenCommandPalette: () => void;
+  onOpenUpdater: () => void;
   onOpenDownloadPage: () => void;
 }
 
@@ -53,6 +56,7 @@ export function TopNav({
   instancesCount,
   coins,
   unreadFriendsCount,
+  hasVersionUpdate,
   swordCursorEnabled,
   swordSoundEnabled,
   lang,
@@ -60,6 +64,7 @@ export function TopNav({
   onToggleSwordCursor,
   onToggleSwordSound,
   onOpenCommandPalette,
+  onOpenUpdater,
   onOpenDownloadPage,
 }: TopNavProps) {
   const t = TRANSLATIONS[lang];
@@ -257,6 +262,23 @@ export function TopNav({
 
           <button
             type="button"
+            onClick={onOpenUpdater}
+            className={`relative p-2 rounded-lg border transition-colors shrink-0 ${
+              hasVersionUpdate
+                ? 'border-emerald-500/50 bg-emerald-500/12 text-emerald-300 hover:bg-emerald-500/20'
+                : 'border-[#1f2935] bg-[#0f141a] text-[#9eb2b6] hover:border-[#324354] hover:text-white'
+            }`}
+            title={hasVersionUpdate ? 'Có bản cập nhật mới — nhấn để cập nhật' : 'Cập nhật phiên bản'}
+            aria-label="Cập nhật phiên bản"
+          >
+            <ArrowUpCircle className="h-4 w-4" />
+            {hasVersionUpdate && (
+              <span className="absolute -top-0.5 -right-0.5 h-2.5 w-2.5 rounded-full bg-emerald-400 ring-2 ring-[#090c10]" />
+            )}
+          </button>
+
+          <button
+            type="button"
             onClick={onOpenDownloadPage}
             className="hidden sm:inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg border border-emerald-500/35 bg-emerald-500/10 hover:bg-emerald-500 hover:text-[#061510] text-xs font-semibold text-emerald-300 transition-colors whitespace-nowrap shrink-0"
           >
@@ -275,11 +297,7 @@ export function TopNav({
             title={`${activeAccount.username} (${activeAccount.type === 'elyby' ? 'Ely.by' : 'Crack'})`}
           >
             <SafeImage
-              src={
-                activeAccount.type === 'elyby'
-                  ? activeAccount.skinUrl || ASSETS.playerAvatar
-                  : ASSETS.playerAvatar
-              }
+              src={resolveAccountAvatar(activeAccount)}
               alt={activeAccount.username}
               className="h-6 w-6 rounded-md object-cover shrink-0 bg-[#1a222b]"
               fallbackClassName="h-6 w-6 rounded-md shrink-0"

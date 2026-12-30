@@ -55,9 +55,23 @@ export interface PlayerAccount {
   uuid: string;
   type: AccountType;
   skinUrl?: string;
+  avatarUrl?: string;
   elyVerified?: boolean;
   createdAt: string;
   lastUsedAt: string;
+}
+
+export interface ClientUpdateInfo {
+  currentVersion: string;
+  latestVersion: string;
+  hasUpdate: boolean;
+  releaseName: string;
+  notes: string;
+  publishedAt?: string;
+  releaseUrl: string;
+  downloadUrl?: string;
+  downloadFileName?: string;
+  repo: string;
 }
 
 export interface InstalledMod {

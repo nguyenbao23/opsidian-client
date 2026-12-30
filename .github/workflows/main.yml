@@ -33,19 +33,41 @@ jobs:
           bun install
           bun run build
 
+      - name: Determine release version
+        id: ver
+        shell: pwsh
+        run: |
+          $pkg = (Get-Content package.json -Raw | ConvertFrom-Json).version
+          if ("${{ github.ref_type }}" -eq "tag") {
+            $tag = "${{ github.ref_name }}"
+            $clean = $tag -replace '^v', ''
+          } else {
+            $clean = if ($pkg -and $pkg -ne "0.0.0") { $pkg } else { "1.0.0" }
+            $tag = "v$clean"
+          }
+          "tag=$tag" >> $env:GITHUB_OUTPUT
+          "version=$clean" >> $env:GITHUB_OUTPUT
+
       - name: Wrap with Tauri (Rust) & Build EXE
         shell: pwsh
         run: |
           bun add -d @tauri-apps/cli@latest
           bunx tauri init --ci --app-name "opsidian-client" --window-title "Opsidian Client" --frontend-dist "../dist" --dev-url "http://localhost:5173"
-          (Get-Content src-tauri/tauri.conf.json) -replace 'com\.tauri\.dev', 'com.opsidian.client' -replace '"bun build"', '"bun run build"' | Set-Content src-tauri/tauri.conf.json
+          $conf = Get-Content src-tauri/tauri.conf.json -Raw | ConvertFrom-Json
+          $conf.identifier = "com.opsidian.client"
+          $conf.productName = "Opsidian Client"
+          $conf.version = "${{ steps.ver.outputs.version }}"
+          $conf.build.beforeBuildCommand = "bun run build"
+          $conf | ConvertTo-Json -Depth 20 | Set-Content src-tauri/tauri.conf.json
+          bunx tauri icon public/assets/opsidian-app-icon-1024.png
           bunx tauri build --bundles nsis
 
       - name: Upload EXE to GitHub Releases
         uses: softprops/action-gh-release@v2
         with:
-          tag_name: v1.0.0
-          name: Opsidian Client v1.0.0
+          tag_name: ${{ steps.ver.outputs.tag }}
+          name: Opsidian Client ${{ steps.ver.outputs.tag }}
           files: |
             src-tauri/target/release/opsidian-client.exe
             src-tauri/target/release/bundle/nsis/*.exe
+

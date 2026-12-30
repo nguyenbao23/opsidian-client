@@ -15,6 +15,8 @@ import type {
   WalletState,
 } from '../types';
 
+export const APP_VERSION = '1.0.0';
+
 export const ASSETS = {
   heroLandscape: '/src/assets/images/hero_minecraft_landscape_1798614797110.jpg',
   survivalWorld: '/src/assets/images/instance_survival_world_1798614799798.jpg',
@@ -156,6 +158,34 @@ export function filterInstancesLatestPerMajor(
     if (!key) return true;
     return bestVerByMajor.get(key) === inst.mcVersion;
   });
+}
+
+export function resolveAccountAvatar(account: Pick<PlayerAccount, 'avatarUrl' | 'skinUrl' | 'type'>): string {
+  if (account.avatarUrl && account.avatarUrl.trim()) {
+    return account.avatarUrl.trim();
+  }
+  if (account.type === 'elyby' && account.skinUrl && account.skinUrl.trim()) {
+    return account.skinUrl.trim();
+  }
+  return ASSETS.playerAvatar;
+}
+
+export function findNewerPatchInSeries(
+  currentVersion: string,
+  allVersions: string[]
+): string | null {
+  const key = getVersionMajorKey(currentVersion);
+  if (!key) return null;
+  let best: string | null = null;
+  for (const ver of allVersions) {
+    if (getVersionMajorKey(ver) !== key) continue;
+    if (compareMcVersionDesc(ver, currentVersion) < 0) {
+      if (!best || compareMcVersionDesc(ver, best) < 0) {
+        best = ver;
+      }
+    }
+  }
+  return best;
 }
 
 export const FALLBACK_MC_VERSIONS = [

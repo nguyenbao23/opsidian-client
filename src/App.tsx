@@ -19,6 +19,7 @@ import {
   DEFAULT_WALLET,
   FALLBACK_MC_VERSIONS,
   filterLatestPerMajor,
+  findNewerPatchInSeries,
   NEWS_ITEMS,
 } from './lib/constants';
 import { loadLanguage, saveLanguage, type LanguageCode } from './lib/i18n';
@@ -52,6 +53,7 @@ import {
 import { SwordCursor } from './components/SwordCursor';
 import { CommandPalette } from './components/CommandPalette';
 import { CrashAnalyzerModal } from './components/CrashAnalyzerModal';
+import { VersionUpdateModal } from './components/VersionUpdateModal';
 import { TopNav } from './components/TopNav';
 import { HomeView } from './components/HomeView';
 import { InstancesView } from './components/InstancesView';
@@ -90,6 +92,9 @@ export default function App() {
   );
   const [paletteOpen, setPaletteOpen] = useState(false);
   const [crashOpen, setCrashOpen] = useState(false);
+  const [updaterOpen, setUpdaterOpen] = useState(false);
+  const [updaterTab, setUpdaterTab] = useState<'mc' | 'client'>('mc');
+  const [updaterTargetId, setUpdaterTargetId] = useState<string>('');
   const [mcVersions, setMcVersions] = useState<string[]>(FALLBACK_MC_VERSIONS);
   const [includeSnapshots, setIncludeSnapshots] = useState(false);
   const [showOlderVersions, setShowOlderVersions] = useState<boolean>(() =>
@@ -108,6 +113,10 @@ export default function App() {
     instances.find((i) => i.id === activeInstanceId) || instances[0];
   const activeAccount =
     accounts.find((a) => a.id === activeAccountId) || accounts[0];
+  const activeNewerPatch = useMemo(
+    () => findNewerPatchInSeries(activeInstance.mcVersion, mcVersions),
+    [activeInstance.mcVersion, mcVersions]
+  );
 
   useEffect(() => saveInstances(instances), [instances]);
   useEffect(() => saveActiveInstanceId(activeInstanceId), [activeInstanceId]);
@@ -247,6 +256,35 @@ export default function App() {
     setActiveAccountId(account.id);
     setJavaSettings((prev) => ({ ...prev, username: account.username }));
     showToast(`Đang dùng tài khoản ${account.username}`);
+  };
+
+  const handleUpdateAccount = (id: string, patch: Partial<PlayerAccount>) => {
+    setAccounts((prev) =>
+      prev.map((acc) => (acc.id === id ? { ...acc, ...patch } : acc))
+    );
+    showToast(patch.avatarUrl === undefined && 'avatarUrl' in patch ? 'Đã đặt lại avatar mặc định' : 'Đã cập nhật tài khoản');
+  };
+
+  const openUpdater = (instanceId?: string, tab: 'mc' | 'client' = 'mc') => {
+    setUpdaterTargetId(instanceId || activeInstance.id);
+    setUpdaterTab(tab);
+    setUpdaterOpen(true);
+  };
+
+  const handleUpgradeInstance = (
+    instanceId: string,
+    newMcVersion: string,
+    updatedMods: InstalledMod[],
+    coverImage: string
+  ) => {
+    setInstances((prev) =>
+      prev.map((inst) =>
+        inst.id === instanceId
+          ? { ...inst, mcVersion: newMcVersion, mods: updatedMods, coverImage }
+          : inst
+      )
+    );
+    showToast(`Đã cập nhật hồ sơ lên MC ${newMcVersion}`);
   };
 
   const handleDeleteAccount = (id: string) => {
@@ -669,6 +707,18 @@ export default function App() {
         onInstallMod={handleInstallMod}
       />
 
+      {/* In-Client Version & App Updater Modal */}
+      <VersionUpdateModal
+        open={updaterOpen}
+        initialTab={updaterTab}
+        instances={instances}
+        targetInstanceId={updaterTargetId || activeInstance.id}
+        mcVersions={mcVersions}
+        onClose={() => setUpdaterOpen(false)}
+        onSelectTargetInstance={setUpdaterTargetId}
+        onUpgradeInstance={handleUpgradeInstance}
+      />
+
       <TopNav
         activeView={activeView}
         onSelectView={setActiveView}
@@ -677,6 +727,7 @@ export default function App() {
         instancesCount={instances.length}
         coins={wallet.coins}
         unreadFriendsCount={unreadFriendsCount}
+        hasVersionUpdate={Boolean(activeNewerPatch)}
         swordCursorEnabled={javaSettings.swordCursorEnabled}
         swordSoundEnabled={javaSettings.swordSoundEnabled}
         lang={lang}
@@ -694,6 +745,7 @@ export default function App() {
           }))
         }
         onOpenCommandPalette={() => setPaletteOpen(true)}
+        onOpenUpdater={() => openUpdater(activeInstance.id, activeNewerPatch ? 'mc' : 'client')}
         onOpenDownloadPage={openDownloadPage}
       />
 
@@ -720,6 +772,8 @@ export default function App() {
                 setJavaSettings((prev) => ({ ...prev, javaTarget: target }))
               }
               onOpenCrashAnalyzer={() => setCrashOpen(true)}
+              newerPatchVersion={activeNewerPatch}
+              onOpenUpdater={() => openUpdater(activeInstance.id, 'mc')}
             />
           )}
 
@@ -728,6 +782,7 @@ export default function App() {
               instances={instances}
               activeInstanceId={activeInstance.id}
               mcVersions={visibleMcVersions}
+              allMcVersions={mcVersions}
               totalMcVersionsCount={mcVersions.length}
               showOlderVersions={showOlderVersions}
               onToggleShowOlderVersions={setShowOlderVersions}
@@ -738,6 +793,7 @@ export default function App() {
               onUpdateInstance={handleUpdateInstance}
               onCloneInstance={handleCloneInstance}
               onDeleteInstance={handleDeleteInstance}
+              onOpenUpdater={openUpdater}
               onNavigate={setActiveView}
             />
           )}
@@ -828,6 +884,7 @@ export default function App() {
               activeAccountId={activeAccount.id}
               onSelectAccount={handleSelectAccount}
               onAddAccount={handleAddAccount}
+              onUpdateAccount={handleUpdateAccount}
               onDeleteAccount={handleDeleteAccount}
             />
           )}

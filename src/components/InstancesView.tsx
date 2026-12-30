@@ -1,9 +1,10 @@
 import { useState } from 'react';
-import { Copy, Download, Eye, EyeOff, Pencil, Play, Plus, Search, Trash2, X } from 'lucide-react';
+import { ArrowUpCircle, Copy, Download, Eye, EyeOff, Pencil, Play, Plus, Search, Trash2, X } from 'lucide-react';
 import type { MinecraftInstance, ModLoader, NavView } from '../types';
 import {
   COVER_OPTIONS,
   filterInstancesLatestPerMajor,
+  findNewerPatchInSeries,
   getVersionArtwork,
   getVersionEraTitle,
   LOADER_LABELS,
@@ -14,6 +15,7 @@ interface InstancesViewProps {
   instances: MinecraftInstance[];
   activeInstanceId: string;
   mcVersions: string[];
+  allMcVersions: string[];
   totalMcVersionsCount: number;
   showOlderVersions: boolean;
   onToggleShowOlderVersions: (next: boolean) => void;
@@ -24,6 +26,7 @@ interface InstancesViewProps {
   onUpdateInstance: (id: string, data: Omit<MinecraftInstance, 'id' | 'mods' | 'createdAt'>) => void;
   onCloneInstance: (id: string) => void;
   onDeleteInstance: (id: string) => void;
+  onOpenUpdater: (instanceId: string, tab?: 'mc' | 'client') => void;
   onNavigate: (view: NavView) => void;
 }
 
@@ -33,6 +36,7 @@ export function InstancesView({
   instances,
   activeInstanceId,
   mcVersions,
+  allMcVersions,
   totalMcVersionsCount,
   showOlderVersions,
   onToggleShowOlderVersions,
@@ -43,6 +47,7 @@ export function InstancesView({
   onUpdateInstance,
   onCloneInstance,
   onDeleteInstance,
+  onOpenUpdater,
   onNavigate,
 }: InstancesViewProps) {
   const [showModal, setShowModal] = useState(false);
@@ -176,6 +181,15 @@ export function InstancesView({
 
           <button
             type="button"
+            onClick={() => onOpenUpdater(activeInstanceId, 'mc')}
+            className="inline-flex items-center gap-2 rounded-lg border border-violet-500/45 bg-violet-500/12 hover:bg-violet-500/22 px-3 py-2 text-xs font-semibold text-violet-200 transition-colors whitespace-nowrap"
+          >
+            <ArrowUpCircle className="h-3.5 w-3.5" />
+            <span>Cập nhật phiên bản</span>
+          </button>
+
+          <button
+            type="button"
             onClick={() => {
               const first = mcVersions[0] || '1.21.11';
               setEditingId(null);
@@ -230,6 +244,7 @@ export function InstancesView({
       <div className="grid grid-cols-2 sm:grid-cols-3 md:grid-cols-4 xl:grid-cols-5 gap-4">
         {filteredInstances.map((instance, idx) => {
           const isActive = instance.id === activeInstanceId;
+          const newerPatch = findNewerPatchInSeries(instance.mcVersion, allMcVersions);
           return (
             <article
               key={instance.id}
@@ -251,6 +266,19 @@ export function InstancesView({
                   className="h-full w-full object-cover transition-transform duration-500 ease-out group-hover:scale-[1.05]"
                   fallbackClassName="h-full w-full"
                 />
+                {newerPatch && (
+                  <span
+                    onClick={(e) => {
+                      e.stopPropagation();
+                      onOpenUpdater(instance.id, 'mc');
+                    }}
+                    className="absolute top-2.5 right-2.5 inline-flex items-center gap-1 rounded-md bg-emerald-500/95 px-2 py-0.5 text-[10px] font-bold text-[#061510] shadow-md hover:bg-emerald-400 transition-colors"
+                    title={`Có bản mới ${newerPatch}`}
+                  >
+                    <ArrowUpCircle className="h-3 w-3" />
+                    <span>{newerPatch}</span>
+                  </span>
+                )}
                 <div
                   aria-hidden="true"
                   className="pointer-events-none absolute inset-x-0 bottom-0 h-20 bg-gradient-to-t from-black/75 via-black/25 to-transparent opacity-0 group-hover:opacity-100 transition-opacity"
@@ -301,6 +329,18 @@ export function InstancesView({
                 </button>
 
                 <div className="flex items-center gap-0.5">
+                  <button
+                    type="button"
+                    onClick={() => onOpenUpdater(instance.id, 'mc')}
+                    className={`p-1 rounded transition-colors ${
+                      newerPatch
+                        ? 'text-emerald-400 hover:bg-emerald-500/15'
+                        : 'text-[#7f9499] hover:text-emerald-400 hover:bg-[#162320]'
+                    }`}
+                    title={newerPatch ? `Cập nhật lên ${newerPatch}` : 'Cập nhật phiên bản & mod'}
+                  >
+                    <ArrowUpCircle className="h-3 w-3" />
+                  </button>
                   <button
                     type="button"
                     onClick={() => openEditModal(instance)}

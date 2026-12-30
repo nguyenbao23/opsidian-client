@@ -258,6 +258,86 @@ function createApp() {
     }
   });
 
+  // In-client update checker via GitHub Releases API (owner/repo strictly validated)
+  app.get('/api/client/update', async (req: Request, res: Response) => {
+    const currentRaw = getQueryString(req.query.current).replace(/^v/i, '').trim() || '1.0.0';
+    const requestedRepo = getQueryString(req.query.repo).trim();
+    const envRepo = (process.env.OPSIDIAN_GITHUB_REPO || '').trim();
+    const repo = requestedRepo || envRepo;
+
+    if (!repo) {
+      return res.status(400).json({
+        error: 'Chưa cấu hình kho GitHub (dạng owner/repo) để kiểm tra bản phát hành.',
+      });
+    }
+    if (!/^[a-zA-Z0-9_.-]+\/[a-zA-Z0-9_.-]+$/.test(repo)) {
+      return res.status(400).json({
+        error: 'Tên kho GitHub không hợp lệ. Vui lòng nhập theo dạng owner/repo.',
+      });
+    }
+
+    const compareSemver = (a: string, b: string): number => {
+      const pa = a.replace(/^v/i, '').split('.').map((n) => parseInt(n, 10) || 0);
+      const pb = b.replace(/^v/i, '').split('.').map((n) => parseInt(n, 10) || 0);
+      for (let i = 0; i < Math.max(pa.length, pb.length); i++) {
+        const diff = (pa[i] || 0) - (pb[i] || 0);
+        if (diff !== 0) return diff;
+      }
+      return 0;
+    };
+
+    try {
+      const apiUrl = `https://api.github.com/repos/${repo}/releases/latest`;
+      const response = await fetch(apiUrl, {
+        headers: {
+          'User-Agent': USER_AGENT,
+          Accept: 'application/vnd.github+json',
+        },
+      });
+      if (response.status === 404) {
+        return res.status(404).json({
+          error: `Chưa tìm thấy bản phát hành nào trên GitHub (${repo}).`,
+        });
+      }
+      if (!response.ok) {
+        throw new Error(`GitHub API trả về mã ${response.status}`);
+      }
+      const data = (await response.json()) as {
+        tag_name?: string;
+        name?: string;
+        body?: string;
+        published_at?: string;
+        html_url?: string;
+        assets?: Array<{ name?: string; browser_download_url?: string }>;
+      };
+      const tag = String(data.tag_name || '').trim() || `v${currentRaw}`;
+      const latestVersion = tag.replace(/^v/i, '');
+      const assets = Array.isArray(data.assets) ? data.assets : [];
+      const exeAsset =
+        assets.find((a) => typeof a.name === 'string' && /setup.*\.exe$/i.test(a.name)) ||
+        assets.find((a) => typeof a.name === 'string' && /\.exe$/i.test(a.name)) ||
+        assets[0];
+
+      return res.json({
+        currentVersion: currentRaw,
+        latestVersion,
+        hasUpdate: compareSemver(latestVersion, currentRaw) > 0,
+        releaseName: String(data.name || tag),
+        notes: String(data.body || '').slice(0, 2000),
+        publishedAt: data.published_at ? String(data.published_at) : undefined,
+        releaseUrl: String(data.html_url || `https://github.com/${repo}/releases`),
+        downloadUrl: exeAsset?.browser_download_url ? String(exeAsset.browser_download_url) : undefined,
+        downloadFileName: exeAsset?.name ? String(exeAsset.name) : undefined,
+        repo,
+      });
+    } catch (error) {
+      return res.status(502).json({
+        error: 'Không thể kết nối GitHub Releases lúc này.',
+        details: error instanceof Error ? error.message : 'Unknown error',
+      });
+    }
+  });
+
   // Ely.by real authentication proxy (password is forwarded over HTTPS and NEVER stored or logged)
   app.post('/api/auth/elyby/authenticate', async (req: Request, res: Response) => {
     try {
