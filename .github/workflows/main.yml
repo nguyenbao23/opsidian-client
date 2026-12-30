@@ -34,9 +34,11 @@ jobs:
           bun run build
 
       - name: Wrap with Tauri (Rust) & Build EXE
+        shell: pwsh
         run: |
           bun add -d @tauri-apps/cli@latest
           bunx tauri init --ci --app-name "opsidian-client" --window-title "Opsidian Client" --frontend-dist "../dist" --dev-url "http://localhost:5173"
+          (Get-Content src-tauri/tauri.conf.json) -replace 'com\.tauri\.dev', 'com.opsidian.client' | Set-Content src-tauri/tauri.conf.json
           bunx tauri build --bundles nsis
 
       - name: Upload EXE to GitHub Releases
