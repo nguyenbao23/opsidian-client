@@ -20,7 +20,6 @@ import {
   getVersionEraTitle,
   LOADER_LABELS,
 } from '../lib/constants';
-import { loadUpdateRepo, saveUpdateRepo } from '../lib/storage';
 import { SafeImage } from './SafeImage';
 
 interface VersionUpdateModalProps {
@@ -58,8 +57,7 @@ export function VersionUpdateModal({
   const [resultMsg, setResultMsg] = useState('');
   const [errorMsg, setErrorMsg] = useState('');
 
-  // Client release update state
-  const [repoInput, setRepoInput] = useState(() => loadUpdateRepo());
+  // Client release update state (always checks nguyenbao23/opsidian-client)
   const [checkingClient, setCheckingClient] = useState(false);
   const [clientInfo, setClientInfo] = useState<ClientUpdateInfo | null>(null);
   const [clientErr, setClientErr] = useState('');
@@ -88,6 +86,28 @@ export function VersionUpdateModal({
       setClientErr('');
     }
   }, [open, initialTab]);
+
+  useEffect(() => {
+    if (!open || tab !== 'client' || clientInfo || checkingClient) return;
+    let active = true;
+    setCheckingClient(true);
+    setClientErr('');
+    checkClientUpdate(APP_VERSION)
+      .then((info) => {
+        if (active) setClientInfo(info);
+      })
+      .catch((err) => {
+        if (active) {
+          setClientErr(err instanceof Error ? err.message : 'Không thể kiểm tra bản cập nhật.');
+        }
+      })
+      .finally(() => {
+        if (active) setCheckingClient(false);
+      });
+    return () => {
+      active = false;
+    };
+  }, [open, tab]);
 
   useEffect(() => {
     if (!instance) return;
@@ -175,10 +195,8 @@ export function VersionUpdateModal({
     setCheckingClient(true);
     setClientErr('');
     setClientInfo(null);
-    const trimmed = repoInput.trim();
-    saveUpdateRepo(trimmed);
     try {
-      const info = await checkClientUpdate(APP_VERSION, trimmed);
+      const info = await checkClientUpdate(APP_VERSION);
       setClientInfo(info);
     } catch (err) {
       setClientErr(err instanceof Error ? err.message : 'Không thể kiểm tra bản cập nhật.');
@@ -428,53 +446,44 @@ export function VersionUpdateModal({
             </>
           ) : (
             <>
-              <div className="rounded-xl border border-[#1f2934] bg-[#090c10] p-4 flex items-center justify-between gap-3">
+              <div className="rounded-xl border border-[#1f2934] bg-[#090c10] p-4 flex flex-wrap items-center justify-between gap-3">
                 <div>
                   <div className="text-xs text-[#80959a]">Phiên bản hiện tại</div>
                   <div className="font-display text-xl font-bold text-white font-mono tabular-nums">
                     v{APP_VERSION}
                   </div>
                 </div>
-                <button
-                  type="button"
-                  onClick={handleReloadWebApp}
-                  className="inline-flex items-center gap-1.5 rounded-lg border border-[#2a3848] bg-[#131922] hover:bg-[#1b2430] px-3 py-2 text-xs font-semibold text-[#dce7e8] transition-colors"
-                >
-                  <RefreshCw className="h-3.5 w-3.5" />
-                  <span>Tải lại bản web mới</span>
-                </button>
-              </div>
-
-              <div className="space-y-2">
-                <label className="block text-xs font-medium text-[#9fb2b5]">
-                  Kho GitHub Releases (dùng để kiểm tra bản .exe mới)
-                </label>
-                <div className="flex gap-2">
-                  <input
-                    type="text"
-                    value={repoInput}
-                    onChange={(e) => setRepoInput(e.target.value)}
-                    placeholder="Ví dụ: ten-tai-khoan/opsidian-client"
-                    className="flex-1 rounded-lg border border-[#26313d] bg-[#090c10] px-3.5 py-2.5 text-sm font-mono text-[#f0f4f3] placeholder:text-[#5c6f75] focus:border-violet-500 focus:outline-none"
-                  />
+                <div className="flex flex-wrap items-center gap-2">
                   <button
                     type="button"
                     onClick={handleCheckClient}
                     disabled={checkingClient}
-                    className="inline-flex items-center gap-2 rounded-lg bg-violet-500 hover:bg-violet-400 disabled:opacity-60 px-4 py-2.5 text-xs font-semibold text-white whitespace-nowrap shrink-0"
+                    className="inline-flex items-center gap-2 rounded-lg bg-violet-500 hover:bg-violet-400 disabled:opacity-60 px-3.5 py-2 text-xs font-semibold text-white whitespace-nowrap transition-colors"
                   >
                     {checkingClient ? (
                       <Loader2 className="h-3.5 w-3.5 animate-spin" />
                     ) : (
                       <RefreshCw className="h-3.5 w-3.5" />
                     )}
-                    <span>Kiểm tra</span>
+                    <span>Kiểm tra cập nhật</span>
+                  </button>
+                  <button
+                    type="button"
+                    onClick={handleReloadWebApp}
+                    className="inline-flex items-center gap-1.5 rounded-lg border border-[#2a3848] bg-[#131922] hover:bg-[#1b2430] px-3 py-2 text-xs font-semibold text-[#dce7e8] transition-colors"
+                  >
+                    <RefreshCw className="h-3.5 w-3.5" />
+                    <span>Tải lại bản web</span>
                   </button>
                 </div>
-                <p className="text-[11px] text-[#748a90]">
-                  Mỗi khi bạn đẩy tag mới (vd: <code className="text-[#c5d4d6]">v1.0.1</code>) lên GitHub, workflow sẽ tự động build file <code className="text-[#c5d4d6]">.exe</code> gắn icon Opsidian mới và hiện thông báo cập nhật ngay tại đây.
-                </p>
               </div>
+
+              {checkingClient && !clientInfo && !clientErr && (
+                <div className="flex items-center gap-2 rounded-lg border border-[#1f2934] bg-[#0b1015] px-3.5 py-3 text-xs text-[#9fb2b5]">
+                  <Loader2 className="h-3.5 w-3.5 animate-spin text-violet-400" />
+                  <span>Đang kiểm tra bản phát hành mới nhất...</span>
+                </div>
+              )}
 
               {clientErr && (
                 <div className="rounded-lg border border-amber-500/35 bg-amber-500/10 px-3.5 py-2.5 text-xs text-amber-200 leading-relaxed">

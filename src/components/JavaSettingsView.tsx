@@ -1,5 +1,15 @@
-import { useRef, useState } from 'react';
-import { Check, Copy, Download, RotateCcw, Sword, Upload } from 'lucide-react';
+import { useEffect, useRef, useState } from 'react';
+import {
+  Check,
+  Copy,
+  Download,
+  FolderOpen,
+  Loader2,
+  RotateCcw,
+  Search,
+  Sword,
+  Upload,
+} from 'lucide-react';
 import type {
   FpsConfig,
   JavaSettings,
@@ -15,12 +25,20 @@ import {
   JVM_PRESETS,
   SWORD_SKINS,
 } from '../lib/constants';
+import {
+  detectJavaInstallations,
+  isTauriRuntime,
+  openMinecraftDir,
+  tauriInvoke,
+  type DetectedJavaEntry,
+} from '../lib/tauriBridge';
 
 interface JavaSettingsViewProps {
   settings: JavaSettings;
   fpsConfig: FpsConfig;
   activeInstance: MinecraftInstance;
   activeAccount: PlayerAccount;
+  focusJavaSignal?: number;
   onChange: (next: JavaSettings) => void;
   onUpdateInstanceRam: (instanceId: string, ramMb: number) => void;
   onExportBackup: () => void;
@@ -41,6 +59,7 @@ export function JavaSettingsView({
   fpsConfig,
   activeInstance,
   activeAccount,
+  focusJavaSignal = 0,
   onChange,
   onUpdateInstanceRam,
   onExportBackup,
@@ -50,8 +69,90 @@ export function JavaSettingsView({
   const [slashCount, setSlashCount] = useState(0);
   const [isSlashing, setIsSlashing] = useState(false);
   const [backupMsg, setBackupMsg] = useState('');
+  const [detectingJava, setDetectingJava] = useState(false);
+  const [detectedJavas, setDetectedJavas] = useState<DetectedJavaEntry[]>([]);
+  const [javaMsg, setJavaMsg] = useState('');
+  const [javaErr, setJavaErr] = useState('');
   const backupInputRef = useRef<HTMLInputElement>(null);
+  const javaPathInputRef = useRef<HTMLInputElement>(null);
   const currentSkin = SWORD_SKINS[settings.swordSkin] || SWORD_SKINS.opsidian;
+
+  useEffect(() => {
+    if (focusJavaSignal > 0 && javaPathInputRef.current) {
+      javaPathInputRef.current.scrollIntoView({ behavior: 'smooth', block: 'center' });
+      javaPathInputRef.current.focus();
+      javaPathInputRef.current.select();
+    }
+  }, [focusJavaSignal]);
+
+  const handleDetectJava = async () => {
+    setDetectingJava(true);
+    setJavaMsg('');
+    setJavaErr('');
+    if (!isTauriRuntime()) {
+      setDetectingJava(false);
+      setJavaErr(
+        'Tính năng quét C:\\Program Files\\Java và Eclipse Adoptium chỉ hoạt động khi chạy bản desktop Tauri (.exe). Bạn vẫn có thể nhập đường dẫn java.exe thủ công bên dưới.'
+      );
+      return;
+    }
+    try {
+      const list = await detectJavaInstallations();
+      setDetectedJavas(list);
+      if (list.length === 0) {
+        setJavaErr(
+          'Không tìm thấy Java trong C:\\Program Files\\Java hoặc Eclipse Adoptium. Hãy chọn đường dẫn thủ công bên dưới.'
+        );
+      } else {
+        const first = list[0];
+        const nextTarget: '21' | '17' | '8' =
+          Number(first.version) >= 21 ? '21' : Number(first.version) >= 17 ? '17' : '8';
+        onChange({ ...settings, javaPath: first.path, javaTarget: nextTarget });
+        setJavaMsg(`Đã tìm thấy ${list.length} bản Java trên máy và tự chọn: Java ${first.version}.`);
+      }
+    } catch (err) {
+      setJavaErr(
+        err instanceof Error
+          ? err.message
+          : 'Không thể gọi lệnh detect_java từ backend Rust.'
+      );
+    } finally {
+      setDetectingJava(false);
+    }
+  };
+
+  const handlePickManualJava = async () => {
+    setJavaErr('');
+    if (isTauriRuntime()) {
+      try {
+        const picked = await tauriInvoke<string>('pick_java_path');
+        if (picked && typeof picked === 'string') {
+          onChange({ ...settings, javaPath: picked });
+          setJavaMsg(`Đã chọn đường dẫn Java: ${picked}`);
+          return;
+        }
+      } catch {
+        // Fallback to focusing the manual input field
+      }
+    }
+    javaPathInputRef.current?.focus();
+    javaPathInputRef.current?.select();
+    setJavaMsg('Bạn có thể nhập trực tiếp đường dẫn java.exe hoặc thư mục Launcher vào ô bên trên.');
+  };
+
+  const handleOpenMcDir = async () => {
+    setJavaErr('');
+    try {
+      await openMinecraftDir();
+      setJavaMsg('Đã mở thư mục .minecraft.');
+    } catch (err) {
+      setJavaErr(
+        err instanceof Error
+          ? err.message
+          : 'Chỉ hỗ trợ mở thư mục .minecraft khi chạy trong Tauri (.exe).'
+      );
+    }
+  };
 
   const suggestedJava = getSuggestedJavaTarget(activeInstance.mcVersion);
   const resolvedFlags = getResolvedJvmArgs(settings, fpsConfig, activeAccount.type);
@@ -227,20 +328,55 @@ export function JavaSettingsView({
 
       {/* Java Runtime */}
       <section className="rounded-xl border border-[#202831] bg-[#0f1317] p-6 space-y-5">
-        <h2 className="font-display text-base font-semibold text-[#f0f4f3]">
-          Java Runtime &amp; RAM
-        </h2>
+        <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+          <h2 className="font-display text-base font-semibold text-[#f0f4f3]">
+            Java Runtime &amp; RAM
+          </h2>
+          <div className="flex flex-wrap items-center gap-2">
+            <button
+              type="button"
+              onClick={handleDetectJava}
+              disabled={detectingJava}
+              className="inline-flex items-center gap-1.5 rounded-lg border border-emerald-500/45 bg-emerald-500/12 hover:bg-emerald-500/22 disabled:opacity-60 px-3 py-1.5 text-xs font-semibold text-emerald-300 transition-colors whitespace-nowrap"
+            >
+              {detectingJava ? (
+                <Loader2 className="h-3.5 w-3.5 animate-spin" />
+              ) : (
+                <Search className="h-3.5 w-3.5" />
+              )}
+              <span>Tự động tìm Java trên máy</span>
+            </button>
+            <button
+              type="button"
+              onClick={handleOpenMcDir}
+              className="inline-flex items-center gap-1.5 rounded-lg border border-[#2b3947] bg-[#141a22] hover:bg-[#1d2632] px-3 py-1.5 text-xs font-medium text-[#d5e2e4] transition-colors whitespace-nowrap"
+            >
+              <FolderOpen className="h-3.5 w-3.5 text-emerald-400" />
+              <span>Mở thư mục .minecraft</span>
+            </button>
+          </div>
+        </div>
 
         <div className="grid grid-cols-1 md:grid-cols-2 gap-5">
-          <div>
-            <label className="block text-xs font-medium text-[#9fb2b5] mb-1.5">
-              Đường dẫn thực thi Java
-            </label>
+          <div className="space-y-2">
+            <div className="flex items-center justify-between gap-2">
+              <label className="block text-xs font-medium text-[#9fb2b5]">
+                Đường dẫn thực thi Java
+              </label>
+              <button
+                type="button"
+                onClick={handlePickManualJava}
+                className="text-[11px] font-medium text-violet-300 hover:text-violet-200 transition-colors whitespace-nowrap"
+              >
+                Chọn đường dẫn Launcher/Java thủ công
+              </button>
+            </div>
             <input
+              ref={javaPathInputRef}
               type="text"
               value={settings.javaPath}
               onChange={(e) => onChange({ ...settings, javaPath: e.target.value })}
-              placeholder="java hoặc đường dẫn JDK..."
+              placeholder="C:\\Program Files\\Java\\jdk-21\\bin\\java.exe"
               className="w-full rounded-lg border border-[#26313d] bg-[#090c10] px-3.5 py-2.5 text-sm font-mono text-[#f0f4f3] focus:border-emerald-500 focus:outline-none"
             />
           </div>
@@ -268,6 +404,52 @@ export function JavaSettingsView({
             </div>
           </div>
         </div>
+
+        {javaMsg && (
+          <div className="rounded-lg border border-emerald-500/35 bg-emerald-500/10 px-3.5 py-2.5 text-xs text-emerald-200">
+            {javaMsg}
+          </div>
+        )}
+        {javaErr && (
+          <div className="rounded-lg border border-amber-500/35 bg-amber-500/10 px-3.5 py-2.5 text-xs text-amber-200 leading-relaxed">
+            {javaErr}
+          </div>
+        )}
+
+        {detectedJavas.length > 0 && (
+          <div className="space-y-2">
+            <div className="text-xs font-medium text-[#9fb2b5]">
+              Các bản Java phát hiện trên máy ({detectedJavas.length})
+            </div>
+            <div className="flex flex-wrap gap-2">
+              {detectedJavas.map((jdk) => {
+                const selected = settings.javaPath === jdk.path;
+                return (
+                  <button
+                    key={jdk.path}
+                    type="button"
+                    onClick={() => {
+                      const nextTarget: '21' | '17' | '8' =
+                        Number(jdk.version) >= 21 ? '21' : Number(jdk.version) >= 17 ? '17' : '8';
+                      onChange({ ...settings, javaPath: jdk.path, javaTarget: nextTarget });
+                    }}
+                    className={`rounded-lg border px-3 py-1.5 text-left text-xs transition-colors ${
+                      selected
+                        ? 'border-emerald-500/70 bg-emerald-500/15 text-emerald-200'
+                        : 'border-[#25313e] bg-[#0b0e12] text-[#c5d4d6] hover:border-[#3c4d5e]'
+                    }`}
+                  >
+                    <span className="font-semibold">Java {jdk.version}</span>
+                    {jdk.vendor ? <span className="text-[#889ea4]"> · {jdk.vendor}</span> : null}
+                    <span className="block font-mono text-[10px] text-[#788e94] truncate max-w-[320px]">
+                      {jdk.path}
+                    </span>
+                  </button>
+                );
+              })}
+            </div>
+          </div>
+        )}
 
         <div className="space-y-4 pt-3 border-t border-[#1c242d]">
           <div>

@@ -258,23 +258,10 @@ function createApp() {
     }
   });
 
-  // In-client update checker via GitHub Releases API (owner/repo strictly validated)
+  // In-client update checker fixed to https://github.com/nguyenbao23/opsidian-client
   app.get('/api/client/update', async (req: Request, res: Response) => {
     const currentRaw = getQueryString(req.query.current).replace(/^v/i, '').trim() || '1.0.0';
-    const requestedRepo = getQueryString(req.query.repo).trim();
-    const envRepo = (process.env.OPSIDIAN_GITHUB_REPO || '').trim();
-    const repo = requestedRepo || envRepo;
-
-    if (!repo) {
-      return res.status(400).json({
-        error: 'Chưa cấu hình kho GitHub (dạng owner/repo) để kiểm tra bản phát hành.',
-      });
-    }
-    if (!/^[a-zA-Z0-9_.-]+\/[a-zA-Z0-9_.-]+$/.test(repo)) {
-      return res.status(400).json({
-        error: 'Tên kho GitHub không hợp lệ. Vui lòng nhập theo dạng owner/repo.',
-      });
-    }
+    const repo = 'nguyenbao23/opsidian-client';
 
     const compareSemver = (a: string, b: string): number => {
       const pa = a.replace(/^v/i, '').split('.').map((n) => parseInt(n, 10) || 0);
@@ -509,19 +496,31 @@ function createApp() {
         });
       }
       const rawVersions = (await response.json()) as Array<Record<string, unknown>>;
+      const rankType = (t: string) => (t === 'release' ? 0 : t === 'beta' ? 1 : 2);
       const versions = rawVersions
         .map((v) => {
           const files = Array.isArray(v.files) ? (v.files as Array<Record<string, unknown>>) : [];
           const primaryFile = files.find((f) => Boolean(f.primary)) || files[0];
           if (!primaryFile || typeof primaryFile.url !== 'string') return null;
           const hashes = (primaryFile.hashes || {}) as Record<string, unknown>;
+          const gameVersions = Array.isArray(v.game_versions) ? v.game_versions.map(String) : [];
+          const loaders = Array.isArray(v.loaders) ? v.loaders.map((l) => String(l).toLowerCase()) : [];
+          if (version && gameVersions.length > 0 && !gameVersions.includes(version)) return null;
+          if (
+            loader &&
+            ['fabric', 'forge', 'neoforge', 'quilt', 'iris', 'optifine'].includes(loader) &&
+            loaders.length > 0 &&
+            !loaders.includes(loader.toLowerCase())
+          ) {
+            return null;
+          }
           return {
             id: String(v.id || ''),
             name: String(v.name || v.version_number || ''),
             versionNumber: String(v.version_number || ''),
             versionType: String(v.version_type || 'release'),
-            gameVersions: Array.isArray(v.game_versions) ? v.game_versions.map(String) : [],
-            loaders: Array.isArray(v.loaders) ? v.loaders.map(String) : [],
+            gameVersions,
+            loaders,
             publishedAt: String(v.date_published || ''),
             downloads: Number(v.downloads || 0),
             fileName: sanitizeFileName(String(primaryFile.filename || 'mod.jar')),
@@ -534,6 +533,11 @@ function createApp() {
           };
         })
         .filter((item): item is NonNullable<typeof item> => item !== null)
+        .sort((a, b) => {
+          const r = rankType(a.versionType) - rankType(b.versionType);
+          if (r !== 0) return r;
+          return b.publishedAt.localeCompare(a.publishedAt);
+        })
         .slice(0, 30);
 
       return res.json({ versions });

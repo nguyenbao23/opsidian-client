@@ -283,22 +283,3 @@ export function saveWallet(wallet: import('../types').WalletState): void {
     // ignore
   }
 }
-
-const UPDATE_REPO_KEY = 'opsidian_update_repo_v1';
-
-export function loadUpdateRepo(): string {
-  try {
-    return localStorage.getItem(UPDATE_REPO_KEY) || '';
-  } catch {
-    return '';
-  }
-}
-
-export function saveUpdateRepo(repo: string): void {
-  try {
-    localStorage.setItem(UPDATE_REPO_KEY, repo.trim());
-  } catch {
-    // ignore
-  }
-}
-

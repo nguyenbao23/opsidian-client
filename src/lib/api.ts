@@ -47,14 +47,10 @@ export async function fetchMojangVersions(
 }
 
 export async function checkClientUpdate(
-  currentVersion: string,
-  repo?: string
+  currentVersion: string
 ): Promise<ClientUpdateInfo> {
   const url = new URL('/api/client/update', window.location.origin);
   url.searchParams.set('current', currentVersion);
-  if (repo && repo.trim()) {
-    url.searchParams.set('repo', repo.trim());
-  }
   const res = await fetch(url.toString());
   const data = (await res.json()) as ClientUpdateInfo & { error?: string };
   if (!res.ok) {

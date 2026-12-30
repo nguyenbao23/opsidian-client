@@ -6,6 +6,7 @@ import type {
   InstalledMod,
   JavaSettings,
   MinecraftInstance,
+  ModLoader,
   NavView,
   PlayerAccount,
   SavedServer,
@@ -20,8 +21,19 @@ import {
   FALLBACK_MC_VERSIONS,
   filterLatestPerMajor,
   findNewerPatchInSeries,
+  getResolvedJvmArgs,
+  LOADER_LABELS,
   NEWS_ITEMS,
 } from './lib/constants';
+import {
+  buildTauriLaunchPayload,
+  isTauriRuntime,
+  launchMinecraftViaTauri,
+  openMinecraftDir,
+  subscribeLaunchProgress,
+  type LaunchStageKey,
+  type LaunchState,
+} from './lib/tauriBridge';
 import { loadLanguage, saveLanguage, type LanguageCode } from './lib/i18n';
 import { fetchMojangVersions } from './lib/api';
 import {
@@ -101,6 +113,13 @@ export default function App() {
     loadShowOlderVersions()
   );
   const [toast, setToast] = useState<string | null>(null);
+  const [focusJavaSignal, setFocusJavaSignal] = useState(0);
+  const [launchState, setLaunchState] = useState<LaunchState>({
+    active: false,
+    stage: 'manifest',
+    progress: 0,
+    message: '',
+  });
 
   const visibleMcVersions = useMemo(
     () => (showOlderVersions ? mcVersions : filterLatestPerMajor(mcVersions)),
@@ -285,6 +304,170 @@ export default function App() {
       )
     );
     showToast(`Đã cập nhật hồ sơ lên MC ${newMcVersion}`);
+  };
+
+  const handleSwitchInstanceLoader = (
+    instanceId: string,
+    nextLoader: Exclude<ModLoader, 'vanilla'>
+  ) => {
+    setInstances((prev) =>
+      prev.map((inst) =>
+        inst.id === instanceId && inst.loader !== nextLoader
+          ? { ...inst, loader: nextLoader, loaderVersion: '' }
+          : inst
+      )
+    );
+    showToast(`Đã tự động chuyển sang ${nextLoader === 'fabric' ? 'Fabric' : nextLoader}`);
+  };
+
+  const handleDismissLaunchState = () => {
+    setLaunchState({
+      active: false,
+      stage: 'manifest',
+      progress: 0,
+      message: '',
+    });
+  };
+
+  const handleOpenManualJava = () => {
+    setActiveView('java');
+    setFocusJavaSignal((n) => n + 1);
+  };
+
+  const handleOpenMinecraftDir = async () => {
+    try {
+      await openMinecraftDir();
+      showToast('Đã mở thư mục .minecraft');
+    } catch (err) {
+      showToast(
+        err instanceof Error
+          ? err.message
+          : 'Mở thư mục .minecraft chỉ khả dụng trong ứng dụng desktop Tauri (.exe)'
+      );
+    }
+  };
+
+  const handleLaunchInstance = async (target: MinecraftInstance) => {
+    setActiveInstanceId(target.id);
+    const loaderKey = target.loader === 'vanilla' ? 'fabric' : target.loader;
+    const loaderLabel = LOADER_LABELS[loaderKey];
+
+    // If running in a regular web browser, keep smooth fallback to in-client Demo Mode
+    if (!isTauriRuntime()) {
+      setActiveView('gameui');
+      showToast('Đang mở chế độ Chơi thử (Demo Mode) trên trình duyệt web');
+      return;
+    }
+
+    setLaunchState({
+      active: true,
+      stage: 'manifest',
+      progress: 12,
+      message: `Đang tải version manifest cho Minecraft ${target.mcVersion}...`,
+      instanceName: target.name,
+      loaderLabel,
+    });
+
+    let unlisten: (() => void) | null = null;
+    try {
+      unlisten = await subscribeLaunchProgress((evt) => {
+        const rawStage = (evt.stage || '').toLowerCase();
+        const nextStage: LaunchStageKey = rawStage.includes('java')
+          ? 'java'
+          : rawStage.includes('fabric') || rawStage.includes('loader')
+          ? 'loader'
+          : rawStage.includes('asset') || rawStage.includes('lib')
+          ? 'assets'
+          : 'manifest';
+        setLaunchState((prev) => ({
+          ...prev,
+          active: true,
+          stage: nextStage,
+          progress: typeof evt.progress === 'number' ? evt.progress : prev.progress,
+          message: evt.message || prev.message,
+        }));
+      });
+
+      const resolvedJvmArgs = getResolvedJvmArgs(javaSettings, fpsConfig, activeAccount.type);
+      const payload = buildTauriLaunchPayload(
+        target,
+        activeAccount,
+        javaSettings.javaPath,
+        resolvedJvmArgs,
+        modules
+      );
+
+      // Show progressive feedback if Rust backend doesn't emit intermediate events
+      const stageTimer1 = window.setTimeout(() => {
+        setLaunchState((prev) =>
+          prev.active && prev.stage === 'manifest'
+            ? {
+                ...prev,
+                stage: 'assets',
+                progress: 38,
+                message: `Đang kiểm tra libraries & assets cho MC ${target.mcVersion}...`,
+              }
+            : prev
+        );
+      }, 800);
+      const stageTimer2 = window.setTimeout(() => {
+        setLaunchState((prev) =>
+          prev.active && (prev.stage === 'manifest' || prev.stage === 'assets')
+            ? {
+                ...prev,
+                stage: 'loader',
+                progress: 68,
+                message: `Đang chuẩn bị ${loaderLabel} và sao chép ${payload.mods.length} mod vào .minecraft/mods...`,
+              }
+            : prev
+        );
+      }, 1800);
+      const stageTimer3 = window.setTimeout(() => {
+        setLaunchState((prev) =>
+          prev.active && prev.stage !== 'done' && prev.stage !== 'error'
+            ? {
+                ...prev,
+                stage: 'java',
+                progress: 88,
+                message: `Đang khởi động Java (${payload.javaPath})...`,
+              }
+            : prev
+        );
+      }, 2800);
+
+      try {
+        await launchMinecraftViaTauri(payload);
+        setLaunchState({
+          active: false,
+          stage: 'done',
+          progress: 100,
+          message: `Minecraft ${target.mcVersion} (${loaderLabel}) đã được khởi chạy với ${payload.mods.length} mod.`,
+          instanceName: target.name,
+          loaderLabel,
+        });
+        showToast(`Đã khởi chạy Minecraft ${target.mcVersion}`);
+      } finally {
+        window.clearTimeout(stageTimer1);
+        window.clearTimeout(stageTimer2);
+        window.clearTimeout(stageTimer3);
+      }
+    } catch (err) {
+      const message =
+        err instanceof Error
+          ? err.message
+          : 'Backend Rust (launch_minecraft) chưa phản hồi hoặc gặp lỗi khi khởi chạy Java.';
+      setLaunchState({
+        active: false,
+        stage: 'error',
+        progress: 0,
+        message: '',
+        error: message,
+        instanceName: target.name,
+        loaderLabel,
+      });
+    } finally {
+      if (unlisten) unlisten();
+    }
   };
 
   const handleDeleteAccount = (id: string) => {
@@ -767,6 +950,7 @@ export default function App() {
               onToggleMod={handleToggleMod}
               onRemoveMod={handleRemoveMod}
               onInstallMod={handleInstallMod}
+              onSwitchLoader={handleSwitchInstanceLoader}
               onSetAllModsEnabled={handleSetAllModsEnabled}
               onFixJavaTarget={(target) =>
                 setJavaSettings((prev) => ({ ...prev, javaTarget: target }))
@@ -774,6 +958,11 @@ export default function App() {
               onOpenCrashAnalyzer={() => setCrashOpen(true)}
               newerPatchVersion={activeNewerPatch}
               onOpenUpdater={() => openUpdater(activeInstance.id, 'mc')}
+              launchState={launchState}
+              onLaunchInstance={handleLaunchInstance}
+              onOpenMinecraftDir={handleOpenMinecraftDir}
+              onOpenManualJava={handleOpenManualJava}
+              onDismissLaunchState={handleDismissLaunchState}
             />
           )}
 
@@ -795,6 +984,11 @@ export default function App() {
               onDeleteInstance={handleDeleteInstance}
               onOpenUpdater={openUpdater}
               onNavigate={setActiveView}
+              launchState={launchState}
+              onLaunchInstance={handleLaunchInstance}
+              onOpenMinecraftDir={handleOpenMinecraftDir}
+              onOpenManualJava={handleOpenManualJava}
+              onDismissLaunchState={handleDismissLaunchState}
             />
           )}
 
@@ -844,6 +1038,7 @@ export default function App() {
               fpsConfig={fpsConfig}
               onChangeFpsConfig={setFpsConfig}
               onInstallMod={handleInstallMod}
+              onSwitchLoader={handleSwitchInstanceLoader}
             />
           )}
 
@@ -895,6 +1090,7 @@ export default function App() {
               fpsConfig={fpsConfig}
               activeInstance={activeInstance}
               activeAccount={activeAccount}
+              focusJavaSignal={focusJavaSignal}
               onChange={setJavaSettings}
               onUpdateInstanceRam={handleUpdateInstanceRam}
               onExportBackup={handleExportBackup}

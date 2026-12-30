@@ -5,6 +5,7 @@ import {
   ArrowUpCircle,
   Download,
   ExternalLink,
+  Gamepad2,
   Gauge,
   Loader2,
   Play,
@@ -22,6 +23,7 @@ import type {
   InstalledMod,
   JavaSettings,
   MinecraftInstance,
+  ModLoader,
   NavView,
   NewsItem,
   PlayerAccount,
@@ -36,6 +38,13 @@ import {
 import { TRANSLATIONS, type LanguageCode } from '../lib/i18n';
 import { buildModDownloadUrl, fetchProjectVersions } from '../lib/api';
 import { analyzeInstanceHealth } from '../lib/modAnalyzer';
+import {
+  formatAutoFpsSummary,
+  runAutoFpsOptimize,
+  type AutoFpsProgress,
+} from '../lib/fpsOptimizer';
+import type { LaunchState } from '../lib/tauriBridge';
+import { LaunchProgressBar } from './LaunchProgressBar';
 import { SafeImage } from './SafeImage';
 
 interface HomeViewProps {
@@ -53,11 +62,17 @@ interface HomeViewProps {
   onToggleMod: (instanceId: string, modId: string) => void;
   onRemoveMod: (instanceId: string, modId: string) => void;
   onInstallMod: (instanceId: string, mod: InstalledMod) => void;
+  onSwitchLoader: (instanceId: string, loader: Exclude<ModLoader, 'vanilla'>) => void;
   onSetAllModsEnabled: (instanceId: string, enabled: boolean) => void;
   onFixJavaTarget: (javaTarget: '21' | '17' | '8') => void;
   onOpenCrashAnalyzer: () => void;
   newerPatchVersion?: string | null;
   onOpenUpdater: () => void;
+  launchState: LaunchState;
+  onLaunchInstance: (instance: MinecraftInstance) => void;
+  onOpenMinecraftDir: () => void;
+  onOpenManualJava: () => void;
+  onDismissLaunchState: () => void;
 }
 
 export function HomeView({
@@ -75,16 +90,24 @@ export function HomeView({
   onToggleMod,
   onRemoveMod,
   onInstallMod,
+  onSwitchLoader,
   onSetAllModsEnabled,
   onFixJavaTarget,
   onOpenCrashAnalyzer,
   newerPatchVersion,
   onOpenUpdater,
+  launchState,
+  onLaunchInstance,
+  onOpenMinecraftDir,
+  onOpenManualJava,
+  onDismissLaunchState,
 }: HomeViewProps) {
   const t = TRANSLATIONS[lang];
   const [selectedNews, setSelectedNews] = useState<NewsItem | null>(null);
   const [installingPackId, setInstallingPackId] = useState<string | null>(null);
   const [fixingIssueId, setFixingIssueId] = useState<string | null>(null);
+  const [autoFpsRunning, setAutoFpsRunning] = useState(false);
+  const [autoFpsProgress, setAutoFpsProgress] = useState<AutoFpsProgress | null>(null);
   const [statusNotice, setStatusNotice] = useState('');
   const [modFilter, setModFilter] = useState('');
   const [checkingUpdates, setCheckingUpdates] = useState(false);
@@ -256,6 +279,24 @@ export function HomeView({
     setStatusNotice(`Đã cập nhật ${updated} mod lên phiên bản mới nhất.`);
   };
 
+  const handleAutoOptimizeFps = async () => {
+    if (autoFpsRunning) return;
+    setAutoFpsRunning(true);
+    setStatusNotice('');
+    try {
+      const result = await runAutoFpsOptimize(activeInstance, {
+        onSwitchLoader,
+        onInstallMod,
+        onProgress: (p) => setAutoFpsProgress(p),
+      });
+      setStatusNotice(formatAutoFpsSummary(result));
+    } catch {
+      setStatusNotice('Không thể tự động tối ưu FPS từ Modrinth lúc này.');
+    } finally {
+      setAutoFpsRunning(false);
+    }
+  };
+
   return (
     <div className="space-y-8 animate-ops-enter">
       {/* Opsidian Client Cinematic Hero */}
@@ -321,11 +362,21 @@ export function HomeView({
 
             <button
               type="button"
-              onClick={() => onNavigate('fps')}
-              className="inline-flex items-center gap-2 px-4 py-2.5 rounded-lg bg-[#141922]/90 hover:bg-[#1e2634] border border-[#2f3d4d] text-sm font-medium text-[#eef4f3] transition-colors whitespace-nowrap shrink-0"
+              onClick={handleAutoOptimizeFps}
+              disabled={autoFpsRunning}
+              className="inline-flex items-center gap-2 px-4 py-2.5 rounded-lg bg-[#141922]/90 hover:bg-[#1e2634] disabled:opacity-75 border border-[#2f3d4d] text-sm font-medium text-[#eef4f3] transition-colors whitespace-nowrap shrink-0"
+              title={`Tự động tải mod tăng FPS tương thích MC ${activeInstance.mcVersion} (${LOADER_LABELS[activeInstance.loader === 'vanilla' ? 'fabric' : activeInstance.loader]}) từ Modrinth`}
             >
-              <Gauge className="h-4 w-4 text-violet-400" />
-              <span>{t.common.fpsBoost}</span>
+              {autoFpsRunning ? (
+                <Loader2 className="h-4 w-4 text-violet-400 animate-spin" />
+              ) : (
+                <Gauge className="h-4 w-4 text-violet-400" />
+              )}
+              <span>
+                {autoFpsRunning && autoFpsProgress
+                  ? `${autoFpsProgress.current}/${autoFpsProgress.total} mod...`
+                  : t.common.fpsBoost}
+              </span>
             </button>
 
             <button
@@ -343,19 +394,80 @@ export function HomeView({
 
             <button
               type="button"
-              onClick={() => onNavigate('gameui')}
-              className="ops-cta-sheen inline-flex items-center gap-2 px-7 py-2.5 rounded-lg bg-gradient-to-r from-emerald-500 to-emerald-400 hover:from-emerald-400 hover:to-teal-300 text-sm font-extrabold tracking-wide text-[#061510] transition-all whitespace-nowrap shrink-0"
+              onClick={() => onLaunchInstance(activeInstance)}
+              disabled={launchState.active}
+              className="ops-cta-sheen inline-flex items-center gap-2 px-7 py-2.5 rounded-lg bg-gradient-to-r from-emerald-500 to-emerald-400 hover:from-emerald-400 hover:to-teal-300 disabled:opacity-75 text-sm font-extrabold tracking-wide text-[#061510] transition-all whitespace-nowrap shrink-0"
             >
-              <Play className="h-4 w-4 fill-current" />
-              <span>{t.common.play}</span>
+              {launchState.active ? (
+                <Loader2 className="h-4 w-4 animate-spin" />
+              ) : (
+                <Play className="h-4 w-4 fill-current" />
+              )}
+              <span>{launchState.active ? 'ĐANG MỞ...' : t.common.play}</span>
+            </button>
+
+            <button
+              type="button"
+              onClick={() => onNavigate('gameui')}
+              className="inline-flex items-center gap-1.5 px-3 py-2.5 rounded-lg bg-[#0d1218]/90 hover:bg-[#19212c] border border-[#2a3848] text-xs font-semibold text-[#c5d6d9] transition-colors whitespace-nowrap shrink-0"
+              title="Xem trước giao diện Vanilla, hiệu ứng kiếm & cosmetic trong Client"
+            >
+              <Gamepad2 className="h-3.5 w-3.5 text-emerald-400" />
+              <span>Chơi thử (Demo Mode)</span>
             </button>
           </div>
         </div>
       </section>
 
+      <LaunchProgressBar
+        state={launchState}
+        onOpenMinecraftDir={onOpenMinecraftDir}
+        onOpenJavaSettings={onOpenManualJava}
+        onOpenDemoMode={() => onNavigate('gameui')}
+        onDismiss={onDismissLaunchState}
+      />
+
+      {autoFpsRunning && autoFpsProgress && (
+        <div className="rounded-xl border border-violet-500/35 bg-violet-500/10 p-4 space-y-2.5 animate-ops-enter">
+          <div className="flex flex-wrap items-center justify-between gap-2 text-xs">
+            <span className="inline-flex items-center gap-2 font-semibold text-violet-200">
+              <Loader2 className="h-3.5 w-3.5 animate-spin text-violet-400" />
+              <span>
+                {autoFpsProgress.switchedFromVanilla
+                  ? `Đã chuyển Vanilla → Fabric · `
+                  : ''}
+                Đang lọc Modrinth cho MC {autoFpsProgress.mcVersion} ({LOADER_LABELS[autoFpsProgress.targetLoader]})
+                {autoFpsProgress.currentModTitle ? ` — ${autoFpsProgress.currentModTitle}` : ''}
+              </span>
+            </span>
+            <span className="font-mono text-violet-300 tabular-nums">
+              {autoFpsProgress.current}/{autoFpsProgress.total} · +{autoFpsProgress.added.length} mod
+            </span>
+          </div>
+          <div className="h-2 rounded-full bg-black/40 overflow-hidden">
+            <div
+              className="h-full bg-gradient-to-r from-violet-500 to-emerald-400 transition-all duration-300"
+              style={{
+                width: `${Math.round((autoFpsProgress.current / Math.max(1, autoFpsProgress.total)) * 100)}%`,
+              }}
+            />
+          </div>
+        </div>
+      )}
+
       {statusNotice && (
-        <div className="rounded-lg border border-emerald-500/30 bg-emerald-500/10 px-4 py-3 text-sm text-emerald-200 animate-ops-enter">
-          {statusNotice}
+        <div className="flex flex-wrap items-center justify-between gap-3 rounded-lg border border-emerald-500/30 bg-emerald-500/10 px-4 py-3 text-sm text-emerald-200 animate-ops-enter">
+          <span>{statusNotice}</span>
+          {autoFpsProgress?.phase === 'done' && (
+            <button
+              type="button"
+              onClick={() => onNavigate('fps')}
+              className="inline-flex items-center gap-1.5 rounded-md bg-emerald-500/20 hover:bg-emerald-500/30 border border-emerald-400/40 px-3 py-1 text-xs font-semibold text-emerald-200 whitespace-nowrap"
+            >
+              <Gauge className="h-3.5 w-3.5" />
+              <span>Mở tùy chỉnh FPS</span>
+            </button>
+          )}
         </div>
       )}
 

@@ -10,19 +10,26 @@ import {
   Sparkles,
   Zap,
 } from 'lucide-react';
-import type { FpsConfig, InstalledMod, MinecraftInstance } from '../types';
+import type { FpsConfig, InstalledMod, MinecraftInstance, ModLoader } from '../types';
 import { fetchProjectVersions } from '../lib/api';
 import {
   FPS_OPTIMIZATION_MODS,
   FPS_PROFILES,
   LOADER_LABELS,
 } from '../lib/constants';
+import {
+  buildInstalledFpsMod,
+  formatAutoFpsSummary,
+  pickBestCompatibleVersion,
+  runAutoFpsOptimize,
+} from '../lib/fpsOptimizer';
 
 interface FpsOptimizerViewProps {
   activeInstance: MinecraftInstance;
   fpsConfig: FpsConfig;
   onChangeFpsConfig: (next: FpsConfig) => void;
   onInstallMod: (instanceId: string, mod: InstalledMod) => void;
+  onSwitchLoader: (instanceId: string, loader: Exclude<ModLoader, 'vanilla'>) => void;
 }
 
 const PROFILE_KEYS: Array<FpsConfig['profile']> = [
@@ -78,6 +85,7 @@ export function FpsOptimizerView({
   fpsConfig,
   onChangeFpsConfig,
   onInstallMod,
+  onSwitchLoader,
 }: FpsOptimizerViewProps) {
   const [installingSlug, setInstallingSlug] = useState<string | null>(null);
   const [batchRunning, setBatchRunning] = useState(false);
@@ -104,46 +112,36 @@ export function FpsOptimizerView({
   const estimatedFrameTime = Math.max(2.1, (16.6 / Number(estimatedMultiplier))).toFixed(1);
 
   const installOptimizationMod = async (slug: string, title: string) => {
-    const loader = activeInstance.loader === 'vanilla' ? 'fabric' : activeInstance.loader;
+    const switchedFromVanilla = activeInstance.loader === 'vanilla';
+    const loader: Exclude<ModLoader, 'vanilla'> =
+      activeInstance.loader === 'vanilla' ? 'fabric' : activeInstance.loader;
+    if (switchedFromVanilla) {
+      onSwitchLoader(activeInstance.id, 'fabric');
+    }
     const versions = await fetchProjectVersions(
       'modrinth',
       slug,
       activeInstance.mcVersion,
       loader
     );
-    const best = versions[0];
-    if (!best) return false;
-    onInstallMod(activeInstance.id, {
-      id: `modrinth:${slug}:${best.id}`,
-      projectId: slug,
-      slug,
-      title,
-      author: 'Modrinth FPS Stack',
-      source: 'modrinth',
-      projectType: 'mod',
-      versionId: best.id,
-      versionNumber: best.versionNumber,
-      fileName: best.fileName,
-      downloadUrl: best.downloadUrl,
-      fileSize: best.fileSize,
-      sha1: best.sha1,
-      sha512: best.sha512,
-      websiteUrl: `https://modrinth.com/mod/${slug}`,
-      enabled: true,
-      installedAt: new Date().toISOString(),
-    });
-    return true;
+    const best = pickBestCompatibleVersion(versions, activeInstance.mcVersion, loader);
+    if (!best) return { ok: false, loader, switchedFromVanilla };
+    onInstallMod(activeInstance.id, buildInstalledFpsMod(slug, title, best));
+    return { ok: true, loader, switchedFromVanilla };
   };
 
   const handleInstallSingle = async (slug: string, title: string) => {
     setInstallingSlug(slug);
     setBatchStatus('');
     try {
-      const ok = await installOptimizationMod(slug, title);
+      const res = await installOptimizationMod(slug, title);
+      const switchNote = res.switchedFromVanilla
+        ? ` (đã tự chuyển Vanilla → Fabric)`
+        : '';
       setBatchStatus(
-        ok
-          ? `Đã cài ${title} cho Minecraft ${activeInstance.mcVersion}.`
-          : `Chưa có bản ${title} khớp với ${activeInstance.mcVersion} (${LOADER_LABELS[activeInstance.loader]}).`
+        res.ok
+          ? `Đã cài ${title} cho Minecraft ${activeInstance.mcVersion} (${LOADER_LABELS[res.loader]})${switchNote}.`
+          : `Chưa có bản ${title} khớp với ${activeInstance.mcVersion} (${LOADER_LABELS[res.loader]})${switchNote}.`
       );
     } catch {
       setBatchStatus(`Không thể tải ${title} lúc này.`);
@@ -154,27 +152,35 @@ export function FpsOptimizerView({
 
   const handleInstallAllFpsMods = async () => {
     setBatchRunning(true);
-    setBatchStatus(`Đang quét và cài ${FPS_OPTIMIZATION_MODS.length} mod tối ưu FPS từ Modrinth...`);
-    let added = 0;
-    let skipped = 0;
-    for (const mod of FPS_OPTIMIZATION_MODS) {
-      if (isSlugInstalled(mod.slug)) {
-        skipped++;
-        continue;
-      }
-      setInstallingSlug(mod.slug);
-      try {
-        const ok = await installOptimizationMod(mod.slug, mod.title);
-        if (ok) added++;
-      } catch {
-        // continue
-      }
-    }
-    setInstallingSlug(null);
-    setBatchRunning(false);
     setBatchStatus(
-      `Hoàn tất: đã thêm mới ${added} mod tối ưu (bỏ qua ${skipped} mod đã có sẵn).`
+      activeInstance.loader === 'vanilla'
+        ? `Đang chuyển Vanilla sang Fabric ${activeInstance.mcVersion} và quét ${FPS_OPTIMIZATION_MODS.length} mod FPS từ Modrinth...`
+        : `Đang quét ${FPS_OPTIMIZATION_MODS.length} mod tối ưu FPS cho MC ${activeInstance.mcVersion} (${LOADER_LABELS[activeInstance.loader]})...`
     );
+    try {
+      const result = await runAutoFpsOptimize(activeInstance, {
+        onSwitchLoader,
+        onInstallMod,
+        onProgress: (p) => {
+          setInstallingSlug(
+            p.currentModTitle
+              ? FPS_OPTIMIZATION_MODS.find((m) => m.title === p.currentModTitle)?.slug || null
+              : null
+          );
+          if (p.phase === 'scanning' && p.currentModTitle) {
+            setBatchStatus(
+              `Đang kiểm tra Modrinth (${p.current}/${p.total}): ${p.currentModTitle} cho MC ${p.mcVersion} (${LOADER_LABELS[p.targetLoader]})...`
+            );
+          }
+        },
+      });
+      setBatchStatus(formatAutoFpsSummary(result));
+    } catch {
+      setBatchStatus('Không thể tải danh sách mod tối ưu FPS từ Modrinth lúc này.');
+    } finally {
+      setInstallingSlug(null);
+      setBatchRunning(false);
+    }
   };
 
   const handleMaxEverything = () => {

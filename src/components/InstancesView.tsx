@@ -1,5 +1,18 @@
 import { useState } from 'react';
-import { ArrowUpCircle, Copy, Download, Eye, EyeOff, Pencil, Play, Plus, Search, Trash2, X } from 'lucide-react';
+import {
+  ArrowUpCircle,
+  Copy,
+  Download,
+  Eye,
+  EyeOff,
+  Gamepad2,
+  Pencil,
+  Play,
+  Plus,
+  Search,
+  Trash2,
+  X,
+} from 'lucide-react';
 import type { MinecraftInstance, ModLoader, NavView } from '../types';
 import {
   COVER_OPTIONS,
@@ -9,6 +22,8 @@ import {
   getVersionEraTitle,
   LOADER_LABELS,
 } from '../lib/constants';
+import type { LaunchState } from '../lib/tauriBridge';
+import { LaunchProgressBar } from './LaunchProgressBar';
 import { SafeImage } from './SafeImage';
 
 interface InstancesViewProps {
@@ -28,6 +43,11 @@ interface InstancesViewProps {
   onDeleteInstance: (id: string) => void;
   onOpenUpdater: (instanceId: string, tab?: 'mc' | 'client') => void;
   onNavigate: (view: NavView) => void;
+  launchState: LaunchState;
+  onLaunchInstance: (instance: MinecraftInstance) => void;
+  onOpenMinecraftDir: () => void;
+  onOpenManualJava: () => void;
+  onDismissLaunchState: () => void;
 }
 
 const LOADER_OPTIONS: ModLoader[] = ['fabric', 'forge', 'neoforge', 'quilt', 'vanilla'];
@@ -49,6 +69,11 @@ export function InstancesView({
   onDeleteInstance,
   onOpenUpdater,
   onNavigate,
+  launchState,
+  onLaunchInstance,
+  onOpenMinecraftDir,
+  onOpenManualJava,
+  onDismissLaunchState,
 }: InstancesViewProps) {
   const [showModal, setShowModal] = useState(false);
   const [editingId, setEditingId] = useState<string | null>(null);
@@ -210,6 +235,14 @@ export function InstancesView({
         </div>
       </div>
 
+      <LaunchProgressBar
+        state={launchState}
+        onOpenMinecraftDir={onOpenMinecraftDir}
+        onOpenJavaSettings={onOpenManualJava}
+        onOpenDemoMode={() => onNavigate('gameui')}
+        onDismiss={onDismissLaunchState}
+      />
+
       {/* Filter Bar */}
       <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
         <div className="relative flex-1 max-w-sm">
@@ -300,19 +333,32 @@ export function InstancesView({
                 >
                   {instance.name}
                 </button>
-                <button
-                  type="button"
-                  onClick={() => {
-                    onSelectInstance(instance.id);
-                    onNavigate('gameui');
-                  }}
-                  title={`Chơi ${instance.name}`}
-                  className="p-1 rounded-md text-emerald-400 hover:bg-emerald-500/15 transition-colors shrink-0"
-                >
-                  <Play
-                    className={`h-3.5 w-3.5 ${isActive ? 'fill-emerald-400' : ''}`}
-                  />
-                </button>
+                <div className="flex items-center gap-0.5 shrink-0">
+                  <button
+                    type="button"
+                    onClick={() => {
+                      onSelectInstance(instance.id);
+                      onLaunchInstance(instance);
+                    }}
+                    title={`Chơi ${instance.name}`}
+                    className="p-1 rounded-md text-emerald-400 hover:bg-emerald-500/15 transition-colors shrink-0"
+                  >
+                    <Play
+                      className={`h-3.5 w-3.5 ${isActive ? 'fill-emerald-400' : ''}`}
+                    />
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      onSelectInstance(instance.id);
+                      onNavigate('gameui');
+                    }}
+                    title="Chơi thử giao diện (Demo Mode)"
+                    className="p-1 rounded-md text-[#859aa0] hover:text-violet-300 hover:bg-violet-500/15 transition-colors shrink-0"
+                  >
+                    <Gamepad2 className="h-3.5 w-3.5" />
+                  </button>
+                </div>
               </div>
 
               <div className="flex items-center justify-between gap-1 px-0.5">
