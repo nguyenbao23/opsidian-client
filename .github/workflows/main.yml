@@ -28,7 +28,7 @@ jobs:
       - name: Wrap with Tauri (Rust) & Build EXE
         run: |
           npm install -D @tauri-apps/cli@latest
-          npx tauri init --ci --app-name "OpsidianClient" --window-title "Opsidian Client" --frontend-dist "../dist" --dev-url "http://localhost:5173"
+          npx tauri init --ci --app-name "opsidian-client" --window-title "Opsidian Client" --frontend-dist "../dist" --dev-url "http://localhost:5173"
           npx tauri build --bundles nsis
 
       - name: Upload Rust EXE
