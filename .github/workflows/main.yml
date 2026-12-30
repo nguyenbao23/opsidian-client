@@ -17,19 +17,22 @@ jobs:
         with:
           node-version: '20'
 
+      - name: Setup Bun
+        uses: oven-sh/setup-bun@v2
+
       - name: Install Rust
         uses: dtolnay/rust-toolchain@stable
 
       - name: Build Web App
         run: |
-          npm install
-          npm run build
+          bun install
+          bun run build
 
       - name: Wrap with Tauri (Rust) & Build EXE
         run: |
-          npm install -D @tauri-apps/cli@latest
-          npx tauri init --ci --app-name "opsidian-client" --window-title "Opsidian Client" --frontend-dist "../dist" --dev-url "http://localhost:5173"
-          npx tauri build --bundles nsis
+          bun add -d @tauri-apps/cli@latest
+          bunx tauri init --ci --app-name "opsidian-client" --window-title "Opsidian Client" --identifier "com.opsidian.client" --frontend-dist "../dist" --dev-url "http://localhost:5173"
+          bunx tauri build --bundles nsis
 
       - name: Upload Rust EXE
         uses: actions/upload-artifact@v4
