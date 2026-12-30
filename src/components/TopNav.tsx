@@ -2,6 +2,7 @@ import { useEffect, useMemo, useRef, useState } from 'react';
 import {
   Box,
   Check,
+  Coins,
   Download,
   ExternalLink,
   FolderKanban,
@@ -12,9 +13,11 @@ import {
   Layers,
   Palette,
   Search,
+  ShoppingBag,
   SlidersHorizontal,
   Sword,
   UserCircle2,
+  Users,
   Volume2,
   VolumeX,
 } from 'lucide-react';
@@ -30,6 +33,8 @@ interface TopNavProps {
   activeAccount: PlayerAccount;
   totalModsCount: number;
   instancesCount: number;
+  coins: number;
+  unreadFriendsCount: number;
   swordCursorEnabled: boolean;
   swordSoundEnabled: boolean;
   lang: LanguageCode;
@@ -46,6 +51,8 @@ export function TopNav({
   activeAccount,
   totalModsCount,
   instancesCount,
+  coins,
+  unreadFriendsCount,
   swordCursorEnabled,
   swordSoundEnabled,
   lang,
@@ -94,6 +101,8 @@ export function TopNav({
     { id: 'browse', label: t.nav.browse, icon: Download },
     { id: 'fps', label: t.nav.fps, icon: Gauge },
     { id: 'servers', label: t.nav.servers, icon: Globe },
+    { id: 'friends', label: t.nav.friends, icon: Users },
+    { id: 'store', label: t.nav.store, icon: ShoppingBag },
     { id: 'accounts', label: t.nav.accounts, icon: UserCircle2 },
     { id: 'java', label: t.nav.java, icon: SlidersHorizontal },
     { id: 'export', label: t.nav.export, icon: Box },
@@ -108,9 +117,11 @@ export function TopNav({
           onClick={() => onSelectView('home')}
           className="flex items-center gap-2.5 shrink-0 rounded-lg focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-emerald-500"
         >
-          <span className="flex h-8 w-8 items-center justify-center rounded-lg bg-gradient-to-br from-emerald-400 to-violet-500 text-[#06100d] shrink-0">
-            <Sword className="h-4.5 w-4.5 stroke-[2.2]" />
-          </span>
+          <img
+            src={ASSETS.appIcon}
+            alt="Opsidian Client"
+            className="h-8 w-8 rounded-lg object-cover shrink-0 ring-1 ring-white/10"
+          />
           <span className="font-display text-base sm:text-lg font-extrabold tracking-tight text-[#f3f7f6] whitespace-nowrap">
             Opsidian Client
           </span>
@@ -236,6 +247,16 @@ export function TopNav({
 
           <button
             type="button"
+            onClick={() => onSelectView('store')}
+            className="inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-lg border border-amber-500/35 bg-amber-500/10 hover:bg-amber-500/20 text-xs font-mono font-bold text-amber-300 transition-colors whitespace-nowrap shrink-0 tabular-nums"
+            title="Cửa hàng Xu (1 phút chơi = +1 Xu)"
+          >
+            <Coins className="h-3.5 w-3.5 text-amber-400" />
+            <span>{coins.toLocaleString('vi-VN')}</span>
+          </button>
+
+          <button
+            type="button"
             onClick={onOpenDownloadPage}
             className="hidden sm:inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg border border-emerald-500/35 bg-emerald-500/10 hover:bg-emerald-500 hover:text-[#061510] text-xs font-semibold text-emerald-300 transition-colors whitespace-nowrap shrink-0"
           >
@@ -296,6 +317,11 @@ export function TopNav({
                 {item.id === 'instances' && (
                   <span className="font-mono text-[10px] text-[#6f858b] tabular-nums">
                     {instancesCount}
+                  </span>
+                )}
+                {item.id === 'friends' && unreadFriendsCount > 0 && (
+                  <span className="h-4 min-w-4 px-1 rounded-full bg-emerald-500 text-[9px] font-bold text-[#061510] flex items-center justify-center tabular-nums">
+                    {unreadFriendsCount}
                   </span>
                 )}
                 {item.id === 'export' && totalModsCount > 0 && (

@@ -13,6 +13,7 @@ import {
   Sparkles,
   Trash2,
   Wrench,
+  X,
   Zap,
 } from 'lucide-react';
 import type {
@@ -21,12 +22,14 @@ import type {
   JavaSettings,
   MinecraftInstance,
   NavView,
+  NewsItem,
   PlayerAccount,
 } from '../types';
 import {
   formatBytes,
   getVersionEraTitle,
   LOADER_LABELS,
+  NEWS_ITEMS,
   STARTER_MODPACKS,
 } from '../lib/constants';
 import { TRANSLATIONS, type LanguageCode } from '../lib/i18n';
@@ -41,6 +44,9 @@ interface HomeViewProps {
   fpsConfig: FpsConfig;
   activeAccount: PlayerAccount;
   lang: LanguageCode;
+  readNewsIds: string[];
+  onMarkNewsRead: (id: string) => void;
+  onMarkAllNewsRead: () => void;
   onSelectInstance: (id: string) => void;
   onNavigate: (view: NavView) => void;
   onToggleMod: (instanceId: string, modId: string) => void;
@@ -58,6 +64,9 @@ export function HomeView({
   fpsConfig,
   activeAccount,
   lang,
+  readNewsIds,
+  onMarkNewsRead,
+  onMarkAllNewsRead,
   onSelectInstance,
   onNavigate,
   onToggleMod,
@@ -68,6 +77,7 @@ export function HomeView({
   onOpenCrashAnalyzer,
 }: HomeViewProps) {
   const t = TRANSLATIONS[lang];
+  const [selectedNews, setSelectedNews] = useState<NewsItem | null>(null);
   const [installingPackId, setInstallingPackId] = useState<string | null>(null);
   const [fixingIssueId, setFixingIssueId] = useState<string | null>(null);
   const [statusNotice, setStatusNotice] = useState('');
@@ -77,6 +87,8 @@ export function HomeView({
   const [availableUpdates, setAvailableUpdates] = useState<
     Record<string, { versionId: string; versionNumber: string; fileName: string; downloadUrl: string; fileSize: number; sha1?: string; sha512?: string }>
   >({});
+
+  const unreadNewsCount = NEWS_ITEMS.filter((n) => !readNewsIds.includes(n.id)).length;
 
   const enabledModsCount = activeInstance.mods.filter((m) => m.enabled).length;
   const healthIssues = analyzeInstanceHealth(activeInstance, javaSettings);
@@ -409,6 +421,144 @@ export function HomeView({
           </div>
         </div>
       </section>
+
+      {/* Latest News Section */}
+      <section className="space-y-4">
+        <div className="flex flex-wrap items-center justify-between gap-3">
+          <h2 className="font-display text-xl font-bold text-[#f0f4f3]">
+            Latest News{' '}
+            {unreadNewsCount > 0 && (
+              <span className="text-sm font-medium text-[#8ba1a6] tabular-nums">
+                ({unreadNewsCount} chưa đọc)
+              </span>
+            )}
+          </h2>
+          {unreadNewsCount > 0 && (
+            <button
+              type="button"
+              onClick={onMarkAllNewsRead}
+              className="text-xs font-medium text-emerald-400 hover:text-emerald-300 transition-colors"
+            >
+              Đánh dấu đã đọc tất cả
+            </button>
+          )}
+        </div>
+
+        <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
+          {NEWS_ITEMS.map((item) => {
+            const isUnread = !readNewsIds.includes(item.id);
+            return (
+              <button
+                key={item.id}
+                type="button"
+                onClick={() => {
+                  onMarkNewsRead(item.id);
+                  setSelectedNews(item);
+                }}
+                className="ops-card-hover group relative overflow-hidden rounded-2xl border border-[#24303e] hover:border-emerald-500/45 bg-[#0f1317] aspect-[16/7.5] min-h-[168px] text-left flex items-end p-5"
+              >
+                <SafeImage
+                  src={item.image}
+                  alt={item.title}
+                  className="absolute inset-0 h-full w-full object-cover transition-transform duration-500 group-hover:scale-105"
+                  fallbackClassName="absolute inset-0 h-full w-full"
+                />
+                <div
+                  aria-hidden="true"
+                  className="absolute inset-0 bg-gradient-to-t from-[#05080b]/95 via-[#070b10]/60 to-[#070b10]/20"
+                />
+                {isUnread && (
+                  <span
+                    aria-label="Chưa đọc"
+                    className="absolute top-3 left-3 h-3.5 w-3.5 rounded-full bg-emerald-400 ring-4 ring-emerald-400/20"
+                  />
+                )}
+                <div className="relative z-10 flex items-end justify-between gap-4 w-full">
+                  <div className="space-y-1 max-w-md">
+                    <div className="text-[10px] font-bold uppercase tracking-widest text-emerald-300">
+                      {item.badge} · {item.date}
+                    </div>
+                    <h3 className="font-display text-lg sm:text-xl font-extrabold text-white leading-tight">
+                      {item.title}
+                    </h3>
+                    <p className="text-xs text-[#cbd8da] line-clamp-2">
+                      {item.summary}
+                    </p>
+                  </div>
+                  <span className="h-8 w-8 rounded-full bg-white text-[#07100c] flex items-center justify-center shrink-0 transition-transform group-hover:translate-x-0.5">
+                    <ArrowRight className="h-4 w-4" />
+                  </span>
+                </div>
+              </button>
+            );
+          })}
+        </div>
+      </section>
+
+      {/* News Reader Modal */}
+      {selectedNews && (
+        <div
+          className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-black/80"
+          role="dialog"
+          aria-modal="true"
+        >
+          <div className="w-full max-w-xl rounded-2xl border border-[#283544] bg-[#0f1317] overflow-hidden animate-ops-modal">
+            <div className="relative h-48 overflow-hidden bg-[#0a0d11]">
+              <SafeImage
+                src={selectedNews.image}
+                alt={selectedNews.title}
+                className="h-full w-full object-cover"
+                fallbackClassName="h-full w-full"
+              />
+              <div className="absolute inset-0 bg-gradient-to-t from-[#0f1317] via-[#0f1317]/40 to-transparent" />
+              <button
+                type="button"
+                onClick={() => setSelectedNews(null)}
+                aria-label="Đóng"
+                className="absolute top-3 right-3 h-8 w-8 rounded-lg bg-black/65 hover:bg-black text-white flex items-center justify-center"
+              >
+                <X className="h-4 w-4" />
+              </button>
+            </div>
+            <div className="p-6 space-y-4">
+              <div className="space-y-1">
+                <div className="text-[11px] font-bold uppercase tracking-widest text-emerald-400">
+                  {selectedNews.badge} · {selectedNews.date}
+                </div>
+                <h2 className="font-display text-2xl font-bold text-white">
+                  {selectedNews.title}
+                </h2>
+              </div>
+              <p className="text-sm text-[#c6d5d7] leading-relaxed">
+                {selectedNews.content}
+              </p>
+              <div className="flex items-center justify-end gap-3 pt-2 border-t border-[#1d2732]">
+                <button
+                  type="button"
+                  onClick={() => setSelectedNews(null)}
+                  className="px-4 py-2 rounded-lg text-xs font-medium text-[#9eb2b6] hover:text-white hover:bg-[#1a222b]"
+                >
+                  Đóng
+                </button>
+                {selectedNews.actionView && (
+                  <button
+                    type="button"
+                    onClick={() => {
+                      const dest = selectedNews.actionView!;
+                      setSelectedNews(null);
+                      onNavigate(dest);
+                    }}
+                    className="inline-flex items-center gap-1.5 px-5 py-2 rounded-lg bg-emerald-500 hover:bg-emerald-400 text-xs font-bold text-[#061510]"
+                  >
+                    <span>{selectedNews.actionLabel || 'Mở ngay'}</span>
+                    <ArrowRight className="h-3.5 w-3.5" />
+                  </button>
+                )}
+              </div>
+            </div>
+          </div>
+        </div>
+      )}
 
       {/* One-Click Starter Modpacks */}
       <section className="space-y-4">

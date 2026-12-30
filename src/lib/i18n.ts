@@ -52,6 +52,8 @@ export interface TranslationDict {
     browse: string;
     fps: string;
     servers: string;
+    friends: string;
+    store: string;
     accounts: string;
     java: string;
     export: string;
@@ -124,6 +126,8 @@ export const TRANSLATIONS: Record<LanguageCode, TranslationDict> = {
       browse: 'Tải Mod',
       fps: 'Tối ưu FPS',
       servers: 'Máy chủ',
+      friends: 'Bạn bè',
+      store: 'Cửa hàng',
       accounts: 'Tài khoản',
       java: 'Java',
       export: 'Tải Client',
@@ -144,7 +148,7 @@ export const TRANSLATIONS: Record<LanguageCode, TranslationDict> = {
       switchVersion: 'Chọn phiên bản khác',
     },
     heroTagline:
-      'Trình khởi chạy Minecraft Java thế hệ mới — tích hợp hơn 26 module PvP/HUD chuyên sâu, giao diện Vanilla tùy biến, tối ưu FPS tối đa, hỗ trợ tài khoản Crack & Ely.by cùng kho Modrinth & CurseForge.',
+      'Trình khởi chạy Minecraft Java thế hệ mới — tích hợp hơn 54 module PvP/HUD chuyên sâu, giao diện Vanilla tùy biến, tối ưu FPS tối đa, hỗ trợ tài khoản Crack & Ely.by cùng kho Modrinth & CurseForge.',
     metrics: {
       version: 'Phiên bản',
       fpsProfile: 'Cấu hình FPS',
@@ -195,6 +199,8 @@ export const TRANSLATIONS: Record<LanguageCode, TranslationDict> = {
       browse: 'Mods',
       fps: 'FPS Boost',
       servers: 'Servers',
+      friends: 'Friends',
+      store: 'Store',
       accounts: 'Accounts',
       java: 'Java',
       export: 'Download',
@@ -215,7 +221,7 @@ export const TRANSLATIONS: Record<LanguageCode, TranslationDict> = {
       switchVersion: 'Switch Version',
     },
     heroTagline:
-      'Next-gen Minecraft Java client — 26+ built-in PvP/HUD modules, customizable Vanilla UI, extreme FPS optimization, Crack & Ely.by accounts, plus Modrinth & CurseForge support.',
+      'Next-gen Minecraft Java client — 54+ built-in PvP/HUD modules, customizable Vanilla UI, extreme FPS optimization, Crack & Ely.by accounts, plus Modrinth & CurseForge support.',
     metrics: {
       version: 'Version',
       fpsProfile: 'FPS Profile',
@@ -266,6 +272,8 @@ export const TRANSLATIONS: Record<LanguageCode, TranslationDict> = {
       browse: '模组',
       fps: 'FPS 优化',
       servers: '服务器',
+      friends: '好友',
+      store: '商店',
       accounts: '账号',
       java: 'Java',
       export: '下载客户端',
@@ -286,7 +294,7 @@ export const TRANSLATIONS: Record<LanguageCode, TranslationDict> = {
       switchVersion: '切换版本',
     },
     heroTagline:
-      '新一代 Minecraft Java 启动器 — 内置 26+ PvP/HUD 模块、自定义原版界面、极限 FPS 优化、离线与 Ely.by 账号，直连 Modrinth 与 CurseForge。',
+      '新一代 Minecraft Java 启动器 — 内置 54+ PvP/HUD 模块、自定义原版界面、极限 FPS 优化、离线与 Ely.by 账号，直连 Modrinth 与 CurseForge。',
     metrics: {
       version: '游戏版本',
       fpsProfile: 'FPS 配置',
@@ -337,6 +345,8 @@ export const TRANSLATIONS: Record<LanguageCode, TranslationDict> = {
       browse: '模組庫',
       fps: 'FPS 最佳化',
       servers: '伺服器',
+      friends: '好友',
+      store: '商店',
       accounts: '帳號',
       java: 'Java',
       export: '下載用戶端',
@@ -357,7 +367,7 @@ export const TRANSLATIONS: Record<LanguageCode, TranslationDict> = {
       switchVersion: '切換版本',
     },
     heroTagline:
-      '新世代 Minecraft Java 啟動器 — 內建 26+ PvP/HUD 模組、自訂原版介面、極限 FPS 最佳化，支援離線與 Ely.by 帳號及 Modrinth / CurseForge。',
+      '新世代 Minecraft Java 啟動器 — 內建 54+ PvP/HUD 模組、自訂原版介面、極限 FPS 最佳化，支援離線與 Ely.by 帳號及 Modrinth / CurseForge。',
     metrics: {
       version: '遊戲版本',
       fpsProfile: 'FPS 設定',
@@ -408,6 +418,8 @@ export const TRANSLATIONS: Record<LanguageCode, TranslationDict> = {
       browse: 'MOD検索',
       fps: 'FPS最適化',
       servers: 'サーバー',
+      friends: 'フレンド',
+      store: 'ストア',
       accounts: 'アカウント',
       java: 'Java設定',
       export: 'ダウンロード',
@@ -428,7 +440,7 @@ export const TRANSLATIONS: Record<LanguageCode, TranslationDict> = {
       switchVersion: 'バージョン変更',
     },
     heroTagline:
-      '次世代 Minecraft Java クライアント — 26種類以上の PvP/HUD モジュール、カスタムバニラUI、極限 FPS 最適化、オフライン/Ely.by対応、Modrinth & CurseForge 連携。',
+      '次世代 Minecraft Java クライアント — 54種類以上の PvP/HUD モジュール、カスタムバニラUI、極限 FPS 最適化、オフライン/Ely.by対応、Modrinth & CurseForge 連携。',
     metrics: {
       version: 'バージョン',
       fpsProfile: 'FPS設定',
@@ -479,6 +491,8 @@ export const TRANSLATIONS: Record<LanguageCode, TranslationDict> = {
       browse: '모드',
       fps: 'FPS 최적화',
       servers: '서버',
+      friends: '친구',
+      store: '상점',
       accounts: '계정',
       java: 'Java',
       export: '다운로드',
@@ -499,7 +513,7 @@ export const TRANSLATIONS: Record<LanguageCode, TranslationDict> = {
       switchVersion: '버전 변경',
     },
     heroTagline:
-      '차세대 Minecraft Java 클라이언트 — 26개 이상의 PvP/HUD 모듈, 커스텀 바닐라 UI, 극한 FPS 최적화, 크랙 및 Ely.by 계정, Modrinth & CurseForge 지원.',
+      '차세대 Minecraft Java 클라이언트 — 54개 이상의 PvP/HUD 모듈, 커스텀 바닐라 UI, 극한 FPS 최적화, 크랙 및 Ely.by 계정, Modrinth & CurseForge 지원.',
     metrics: {
       version: '버전',
       fpsProfile: 'FPS 설정',
@@ -550,6 +564,8 @@ export const TRANSLATIONS: Record<LanguageCode, TranslationDict> = {
       browse: 'Моды',
       fps: 'FPS Буст',
       servers: 'Серверы',
+      friends: 'Друзья',
+      store: 'Магазин',
       accounts: 'Аккаунты',
       java: 'Java',
       export: 'Скачать',
@@ -570,7 +586,7 @@ export const TRANSLATIONS: Record<LanguageCode, TranslationDict> = {
       switchVersion: 'Сменить версию',
     },
     heroTagline:
-      'Современный клиент Minecraft Java — 26+ PvP/HUD модулей, стильный ванильный интерфейс, максимальная оптимизация FPS, поддержка Crack & Ely.by, Modrinth & CurseForge.',
+      'Современный клиент Minecraft Java — 54+ PvP/HUD модулей, стильный ванильный интерфейс, максимальная оптимизация FPS, поддержка Crack & Ely.by, Modrinth & CurseForge.',
     metrics: {
       version: 'Версия',
       fpsProfile: 'Профиль FPS',
@@ -621,6 +637,8 @@ export const TRANSLATIONS: Record<LanguageCode, TranslationDict> = {
       browse: 'Mods',
       fps: 'Boost FPS',
       servers: 'Serveurs',
+      friends: 'Amis',
+      store: 'Boutique',
       accounts: 'Comptes',
       java: 'Java',
       export: 'Télécharger',
@@ -641,7 +659,7 @@ export const TRANSLATIONS: Record<LanguageCode, TranslationDict> = {
       switchVersion: 'Changer de version',
     },
     heroTagline:
-      'Client Minecraft Java nouvelle génération — 26+ modules PvP/HUD, interface Vanilla personnalisée, optimisation FPS extrême, comptes Crack & Ely.by, Modrinth & CurseForge.',
+      'Client Minecraft Java nouvelle génération — 54+ modules PvP/HUD, interface Vanilla personnalisée, optimisation FPS extrême, comptes Crack & Ely.by, Modrinth & CurseForge.',
     metrics: {
       version: 'Version',
       fpsProfile: 'Profil FPS',
@@ -692,6 +710,8 @@ export const TRANSLATIONS: Record<LanguageCode, TranslationDict> = {
       browse: 'Mods',
       fps: 'FPS-Boost',
       servers: 'Server',
+      friends: 'Freunde',
+      store: 'Shop',
       accounts: 'Konten',
       java: 'Java',
       export: 'Download',
@@ -712,7 +732,7 @@ export const TRANSLATIONS: Record<LanguageCode, TranslationDict> = {
       switchVersion: 'Version wechseln',
     },
     heroTagline:
-      'Moderner Minecraft-Java-Client — 26+ PvP/HUD-Module, anpassbare Vanilla-UI, maximale FPS-Optimierung, Crack & Ely.by sowie Modrinth & CurseForge.',
+      'Moderner Minecraft-Java-Client — 54+ PvP/HUD-Module, anpassbare Vanilla-UI, maximale FPS-Optimierung, Crack & Ely.by sowie Modrinth & CurseForge.',
     metrics: {
       version: 'Version',
       fpsProfile: 'FPS-Profil',
@@ -763,6 +783,8 @@ export const TRANSLATIONS: Record<LanguageCode, TranslationDict> = {
       browse: 'Mods',
       fps: 'Optimizar FPS',
       servers: 'Servidores',
+      friends: 'Amigos',
+      store: 'Tienda',
       accounts: 'Cuentas',
       java: 'Java',
       export: 'Descargar',
@@ -783,7 +805,7 @@ export const TRANSLATIONS: Record<LanguageCode, TranslationDict> = {
       switchVersion: 'Cambiar versión',
     },
     heroTagline:
-      'Cliente Minecraft Java de nueva generación — más de 26 módulos PvP/HUD, interfaz Vanilla personalizable, optimización extrema de FPS, cuentas Crack y Ely.by, Modrinth y CurseForge.',
+      'Cliente Minecraft Java de nueva generación — más de 54 módulos PvP/HUD, interfaz Vanilla personalizable, optimización extrema de FPS, cuentas Crack y Ely.by, Modrinth y CurseForge.',
     metrics: {
       version: 'Versión',
       fpsProfile: 'Perfil FPS',
@@ -834,6 +856,8 @@ export const TRANSLATIONS: Record<LanguageCode, TranslationDict> = {
       browse: 'Mods',
       fps: 'Otimizar FPS',
       servers: 'Servidores',
+      friends: 'Amigos',
+      store: 'Loja',
       accounts: 'Contas',
       java: 'Java',
       export: 'Baixar',
@@ -854,7 +878,7 @@ export const TRANSLATIONS: Record<LanguageCode, TranslationDict> = {
       switchVersion: 'Trocar versão',
     },
     heroTagline:
-      'Cliente Minecraft Java de nova geração — 26+ módulos PvP/HUD, interface Vanilla personalizável, otimização máxima de FPS, contas Crack & Ely.by, Modrinth & CurseForge.',
+      'Cliente Minecraft Java de nova geração — 54+ módulos PvP/HUD, interface Vanilla personalizável, otimização máxima de FPS, contas Crack & Ely.by, Modrinth & CurseForge.',
     metrics: {
       version: 'Versão',
       fpsProfile: 'Perfil FPS',
@@ -905,6 +929,8 @@ export const TRANSLATIONS: Record<LanguageCode, TranslationDict> = {
       browse: 'Mod',
       fps: 'Boost FPS',
       servers: 'Server',
+      friends: 'Teman',
+      store: 'Toko',
       accounts: 'Akun',
       java: 'Java',
       export: 'Unduh',
@@ -925,7 +951,7 @@ export const TRANSLATIONS: Record<LanguageCode, TranslationDict> = {
       switchVersion: 'Ganti versi',
     },
     heroTagline:
-      'Client Minecraft Java generasi baru — 26+ modul PvP/HUD, tampilan Vanilla kustom, optimasi FPS maksimal, akun Crack & Ely.by serta Modrinth & CurseForge.',
+      'Client Minecraft Java generasi baru — 54+ modul PvP/HUD, tampilan Vanilla kustom, optimasi FPS maksimal, akun Crack & Ely.by serta Modrinth & CurseForge.',
     metrics: {
       version: 'Versi',
       fpsProfile: 'Profil FPS',
@@ -976,6 +1002,8 @@ export const TRANSLATIONS: Record<LanguageCode, TranslationDict> = {
       browse: 'ม็อด',
       fps: 'เพิ่ม FPS',
       servers: 'เซิร์ฟเวอร์',
+      friends: 'เพื่อน',
+      store: 'ร้านค้า',
       accounts: 'บัญชี',
       java: 'Java',
       export: 'ดาวน์โหลด',
@@ -996,7 +1024,7 @@ export const TRANSLATIONS: Record<LanguageCode, TranslationDict> = {
       switchVersion: 'เปลี่ยนเวอร์ชัน',
     },
     heroTagline:
-      'ไคลเอนต์ Minecraft Java ยุคใหม่ — โมดูล PvP/HUD กว่า 26 รายการ ปรับแต่ง UI วานิลลาได้เต็มที่ เร่ง FPS สูงสุด รองรับบัญชี Crack & Ely.by และ Modrinth & CurseForge',
+      'ไคลเอนต์ Minecraft Java ยุคใหม่ — โมดูล PvP/HUD กว่า 54 รายการ ปรับแต่ง UI วานิลลาได้เต็มที่ เร่ง FPS สูงสุด รองรับบัญชี Crack & Ely.by และ Modrinth & CurseForge',
     metrics: {
       version: 'เวอร์ชัน',
       fpsProfile: 'โปรไฟล์ FPS',
@@ -1047,6 +1075,8 @@ export const TRANSLATIONS: Record<LanguageCode, TranslationDict> = {
       browse: 'Modlar',
       fps: 'FPS Artır',
       servers: 'Sunucular',
+      friends: 'Arkadaşlar',
+      store: 'Mağaza',
       accounts: 'Hesaplar',
       java: 'Java',
       export: 'İndir',
@@ -1067,7 +1097,7 @@ export const TRANSLATIONS: Record<LanguageCode, TranslationDict> = {
       switchVersion: 'Sürüm Değiştir',
     },
     heroTagline:
-      'Yeni nesil Minecraft Java istemcisi — 26+ PvP/HUD modülü, özelleştirilebilir Vanilla arayüzü, maksimum FPS optimizasyonu, Crack & Ely.by hesapları, Modrinth & CurseForge desteği.',
+      'Yeni nesil Minecraft Java istemcisi — 54+ PvP/HUD modülü, özelleştirilebilir Vanilla arayüzü, maksimum FPS optimizasyonu, Crack & Ely.by hesapları, Modrinth & CurseForge desteği.',
     metrics: {
       version: 'Sürüm',
       fpsProfile: 'FPS Profili',
@@ -1118,6 +1148,8 @@ export const TRANSLATIONS: Record<LanguageCode, TranslationDict> = {
       browse: 'Mod',
       fps: 'Ottimizza FPS',
       servers: 'Server',
+      friends: 'Amici',
+      store: 'Negozio',
       accounts: 'Account',
       java: 'Java',
       export: 'Scarica',
@@ -1138,7 +1170,7 @@ export const TRANSLATIONS: Record<LanguageCode, TranslationDict> = {
       switchVersion: 'Cambia versione',
     },
     heroTagline:
-      'Client Minecraft Java di nuova generazione — oltre 26 moduli PvP/HUD, interfaccia Vanilla personalizzata, ottimizzazione FPS estrema, account Crack ed Ely.by, Modrinth e CurseForge.',
+      'Client Minecraft Java di nuova generazione — oltre 54 moduli PvP/HUD, interfaccia Vanilla personalizzata, ottimizzazione FPS estrema, account Crack ed Ely.by, Modrinth e CurseForge.',
     metrics: {
       version: 'Versione',
       fpsProfile: 'Profilo FPS',
@@ -1189,6 +1221,8 @@ export const TRANSLATIONS: Record<LanguageCode, TranslationDict> = {
       browse: 'Mody',
       fps: 'FPS Boost',
       servers: 'Serwery',
+      friends: 'Znajomi',
+      store: 'Sklep',
       accounts: 'Konta',
       java: 'Java',
       export: 'Pobierz',
@@ -1209,7 +1243,7 @@ export const TRANSLATIONS: Record<LanguageCode, TranslationDict> = {
       switchVersion: 'Zmień wersję',
     },
     heroTagline:
-      'Nowoczesny klient Minecraft Java — 26+ modułów PvP/HUD, stylizowany interfejs Vanilla, maksymalna optymalizacja FPS, konta Crack & Ely.by oraz Modrinth & CurseForge.',
+      'Nowoczesny klient Minecraft Java — 54+ modułów PvP/HUD, stylizowany interfejs Vanilla, maksymalna optymalizacja FPS, konta Crack & Ely.by oraz Modrinth & CurseForge.',
     metrics: {
       version: 'Wersja',
       fpsProfile: 'Profil FPS',

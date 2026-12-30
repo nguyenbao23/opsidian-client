@@ -142,15 +142,15 @@
 @keyframes ops-slash-arc {
   0% {
     opacity: 0;
-    transform: translate3d(-44%, -44%, 0) scale(0.55);
+    transform: translate3d(-30%, -30%, 0) scale(0.72);
   }
-  22% {
+  25% {
     opacity: 0.96;
-    transform: translate3d(-56%, -56%, 0) scale(0.95);
+    transform: translate3d(-38%, -38%, 0) scale(0.95);
   }
   100% {
     opacity: 0;
-    transform: translate3d(-68%, -68%, 0) scale(1.18);
+    transform: translate3d(-45%, -45%, 0) scale(1.06);
   }
 }
 
@@ -161,7 +161,7 @@
   }
   100% {
     opacity: 0;
-    transform: translate3d(var(--spark-x, -26px), var(--spark-y, -26px), 0) rotate(45deg) scale(0.35);
+    transform: translate3d(var(--spark-x, -14px), var(--spark-y, -14px), 0) rotate(45deg) scale(0.35);
   }
 }
 

@@ -1,16 +1,26 @@
-import { useEffect, useState } from 'react';
+import { useEffect, useMemo, useState } from 'react';
 import type {
   ClientModule,
   FpsConfig,
+  FriendEntry,
   InstalledMod,
   JavaSettings,
   MinecraftInstance,
   NavView,
   PlayerAccount,
   SavedServer,
+  StoreItem,
   SwordSkin,
+  WalletState,
 } from './types';
-import { DEFAULT_MODULES, FALLBACK_MC_VERSIONS } from './lib/constants';
+import {
+  DEFAULT_FRIENDS,
+  DEFAULT_MODULES,
+  DEFAULT_WALLET,
+  FALLBACK_MC_VERSIONS,
+  filterLatestPerMajor,
+  NEWS_ITEMS,
+} from './lib/constants';
 import { loadLanguage, saveLanguage, type LanguageCode } from './lib/i18n';
 import { fetchMojangVersions } from './lib/api';
 import {
@@ -18,18 +28,26 @@ import {
   loadActiveAccountId,
   loadActiveInstanceId,
   loadFpsConfig,
+  loadFriends,
   loadInstances,
   loadJavaSettings,
   loadModules,
+  loadReadNewsIds,
   loadServers,
+  loadShowOlderVersions,
+  loadWallet,
   saveAccounts,
   saveActiveAccountId,
   saveActiveInstanceId,
   saveFpsConfig,
+  saveFriends,
   saveInstances,
   saveJavaSettings,
   saveModules,
+  saveReadNewsIds,
   saveServers,
+  saveShowOlderVersions,
+  saveWallet,
 } from './lib/storage';
 import { SwordCursor } from './components/SwordCursor';
 import { CommandPalette } from './components/CommandPalette';
@@ -42,6 +60,8 @@ import { VanillaGameUIView } from './components/VanillaGameUIView';
 import { ModBrowserView } from './components/ModBrowserView';
 import { FpsOptimizerView } from './components/FpsOptimizerView';
 import { ServersView } from './components/ServersView';
+import { FriendsView } from './components/FriendsView';
+import { StoreView } from './components/StoreView';
 import { AccountsView } from './components/AccountsView';
 import { JavaSettingsView } from './components/JavaSettingsView';
 import { ExportClientView } from './components/ExportClientView';
@@ -60,6 +80,9 @@ export default function App() {
   const [javaSettings, setJavaSettings] = useState<JavaSettings>(() => loadJavaSettings());
   const [fpsConfig, setFpsConfig] = useState<FpsConfig>(() => loadFpsConfig());
   const [modules, setModules] = useState<ClientModule[]>(() => loadModules());
+  const [readNewsIds, setReadNewsIds] = useState<string[]>(() => loadReadNewsIds());
+  const [friends, setFriends] = useState<FriendEntry[]>(() => loadFriends(DEFAULT_FRIENDS));
+  const [wallet, setWallet] = useState<WalletState>(() => loadWallet(DEFAULT_WALLET));
   const [lang, setLang] = useState<LanguageCode>(() => loadLanguage());
   const [activeView, setActiveView] = useState<NavView>('home');
   const [isDownloadPage, setIsDownloadPage] = useState<boolean>(() =>
@@ -69,7 +92,17 @@ export default function App() {
   const [crashOpen, setCrashOpen] = useState(false);
   const [mcVersions, setMcVersions] = useState<string[]>(FALLBACK_MC_VERSIONS);
   const [includeSnapshots, setIncludeSnapshots] = useState(false);
+  const [showOlderVersions, setShowOlderVersions] = useState<boolean>(() =>
+    loadShowOlderVersions()
+  );
   const [toast, setToast] = useState<string | null>(null);
+
+  const visibleMcVersions = useMemo(
+    () => (showOlderVersions ? mcVersions : filterLatestPerMajor(mcVersions)),
+    [mcVersions, showOlderVersions]
+  );
+
+  const unreadFriendsCount = friends.reduce((sum, f) => sum + f.unread, 0);
 
   const activeInstance =
     instances.find((i) => i.id === activeInstanceId) || instances[0];
@@ -84,10 +117,37 @@ export default function App() {
   useEffect(() => saveJavaSettings(javaSettings), [javaSettings]);
   useEffect(() => saveFpsConfig(fpsConfig), [fpsConfig]);
   useEffect(() => saveModules(modules), [modules]);
+  useEffect(() => saveReadNewsIds(readNewsIds), [readNewsIds]);
+  useEffect(() => saveFriends(friends), [friends]);
+  useEffect(() => saveWallet(wallet), [wallet]);
+  useEffect(() => saveShowOlderVersions(showOlderVersions), [showOlderVersions]);
   useEffect(() => {
     saveLanguage(lang);
     document.documentElement.lang = lang.replace('_', '-');
   }, [lang]);
+
+  // Live playtime coin earning: 1 minute inside the game view = +1 Xu
+  useEffect(() => {
+    if (activeView !== 'gameui' || isDownloadPage) return;
+    const timer = setInterval(() => {
+      setWallet((prev) => {
+        const nextSec = prev.secondsPlayedInGame + 1;
+        const earnedMinute = nextSec > 0 && nextSec % 60 === 0;
+        if (earnedMinute) {
+          setToast('Bạn vừa chơi đủ 1 phút trong game: +1 Xu!');
+          setTimeout(() => {
+            setToast((t) => (t === 'Bạn vừa chơi đủ 1 phút trong game: +1 Xu!' ? null : t));
+          }, 2800);
+        }
+        return {
+          ...prev,
+          secondsPlayedInGame: nextSec,
+          coins: earnedMinute ? prev.coins + 1 : prev.coins,
+        };
+      });
+    }, 1000);
+    return () => clearInterval(timer);
+  }, [activeView, isDownloadPage]);
 
   useEffect(() => {
     const onPopState = () => {
@@ -391,6 +451,144 @@ export default function App() {
     showToast('Đã đặt lại tất cả module về mặc định');
   };
 
+  const handleMarkNewsRead = (id: string) => {
+    setReadNewsIds((prev) => (prev.includes(id) ? prev : [...prev, id]));
+  };
+
+  const handleMarkAllNewsRead = () => {
+    setReadNewsIds(NEWS_ITEMS.map((item) => item.id));
+    showToast('Đã đánh dấu tất cả tin tức là đã đọc');
+  };
+
+  const handleAddFriend = (username: string) => {
+    const trimmed = username.trim();
+    if (!trimmed) return;
+    if (friends.some((f) => f.username.toLowerCase() === trimmed.toLowerCase())) {
+      showToast(`${trimmed} đã có trong danh sách bạn bè`);
+      return;
+    }
+    const newFriend: FriendEntry = {
+      id: `friend-${Date.now()}`,
+      username: trimmed,
+      status: 'online',
+      unread: 0,
+      messages: [
+        {
+          id: `msg-${Date.now()}`,
+          sender: 'them',
+          text: `Chào ${activeAccount.username}! Đã kết bạn trên Opsidian Client.`,
+          sentAt: new Date().toLocaleTimeString('vi-VN', { hour: '2-digit', minute: '2-digit' }),
+        },
+      ],
+      createdAt: new Date().toISOString(),
+    };
+    setFriends((prev) => [newFriend, ...prev]);
+    showToast(`Đã kết bạn với ${trimmed}`);
+  };
+
+  const handleRemoveFriend = (friendId: string) => {
+    setFriends((prev) => prev.filter((f) => f.id !== friendId));
+    showToast('Đã xóa bạn bè khỏi danh sách');
+  };
+
+  const handleSendMessage = (friendId: string, text: string) => {
+    const trimmed = text.trim();
+    if (!trimmed) return;
+    const nowTime = new Date().toLocaleTimeString('vi-VN', { hour: '2-digit', minute: '2-digit' });
+    setFriends((prev) =>
+      prev.map((f) =>
+        f.id === friendId
+          ? {
+              ...f,
+              unread: 0,
+              messages: [
+                ...f.messages,
+                {
+                  id: `msg-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
+                  sender: 'me',
+                  text: trimmed,
+                  sentAt: nowTime,
+                },
+              ],
+            }
+          : f
+      )
+    );
+  };
+
+  const handleMarkFriendRead = (friendId: string) => {
+    setFriends((prev) =>
+      prev.map((f) => (f.id === friendId && f.unread > 0 ? { ...f, unread: 0 } : f))
+    );
+  };
+
+  const handleClearChat = (friendId: string) => {
+    setFriends((prev) =>
+      prev.map((f) => (f.id === friendId ? { ...f, unread: 0, messages: [] } : f))
+    );
+    showToast('Đã xóa lịch sử trò chuyện');
+  };
+
+  const handleBuyItem = (item: StoreItem) => {
+    if (wallet.ownedItemIds.includes(item.id)) return;
+    if (wallet.coins < item.price) {
+      showToast(`Cần thêm ${item.price - wallet.coins} Xu để mua ${item.name}`);
+      return;
+    }
+    setWallet((prev) => {
+      const next: WalletState = {
+        ...prev,
+        coins: prev.coins - item.price,
+        ownedItemIds: [...prev.ownedItemIds, item.id],
+      };
+      if (item.category === 'emote' && !prev.equippedEmoteId) next.equippedEmoteId = item.id;
+      if (item.category === 'cosmetic' && !prev.equippedCosmeticId) next.equippedCosmeticId = item.id;
+      if (item.category === 'pet' && !prev.equippedPetId) next.equippedPetId = item.id;
+      return next;
+    });
+    showToast(`Đã mua ${item.name} (-${item.price} Xu)`);
+  };
+
+  const handleEquipItem = (item: StoreItem) => {
+    if (!wallet.ownedItemIds.includes(item.id)) return;
+    setWallet((prev) => {
+      if (item.category === 'emote') {
+        return {
+          ...prev,
+          equippedEmoteId: prev.equippedEmoteId === item.id ? undefined : item.id,
+        };
+      }
+      if (item.category === 'cosmetic') {
+        return {
+          ...prev,
+          equippedCosmeticId: prev.equippedCosmeticId === item.id ? undefined : item.id,
+        };
+      }
+      return {
+        ...prev,
+        equippedPetId: prev.equippedPetId === item.id ? undefined : item.id,
+      };
+    });
+    showToast(`Đã cập nhật trang bị ${item.name}`);
+  };
+
+  const handleClaimDaily = () => {
+    const today = new Date().toISOString().slice(0, 10);
+    if (wallet.lastDailyClaimDate === today) {
+      showToast('Hôm nay bạn đã nhận thưởng điểm danh rồi');
+      return;
+    }
+    const yesterday = new Date(Date.now() - 86400000).toISOString().slice(0, 10);
+    const nextStreak = wallet.lastDailyClaimDate === yesterday ? wallet.dailyStreak + 1 : 1;
+    setWallet((prev) => ({
+      ...prev,
+      coins: prev.coins + 15,
+      lastDailyClaimDate: today,
+      dailyStreak: nextStreak,
+    }));
+    showToast(`Điểm danh ngày ${nextStreak}: +15 Xu!`);
+  };
+
   const openDownloadPage = () => {
     if (window.location.pathname !== '/download') {
       window.history.pushState({}, '', '/download');
@@ -477,6 +675,8 @@ export default function App() {
         activeAccount={activeAccount}
         totalModsCount={activeInstance.mods.length}
         instancesCount={instances.length}
+        coins={wallet.coins}
+        unreadFriendsCount={unreadFriendsCount}
         swordCursorEnabled={javaSettings.swordCursorEnabled}
         swordSoundEnabled={javaSettings.swordSoundEnabled}
         lang={lang}
@@ -507,6 +707,9 @@ export default function App() {
               fpsConfig={fpsConfig}
               activeAccount={activeAccount}
               lang={lang}
+              readNewsIds={readNewsIds}
+              onMarkNewsRead={handleMarkNewsRead}
+              onMarkAllNewsRead={handleMarkAllNewsRead}
               onSelectInstance={setActiveInstanceId}
               onNavigate={setActiveView}
               onToggleMod={handleToggleMod}
@@ -524,7 +727,10 @@ export default function App() {
             <InstancesView
               instances={instances}
               activeInstanceId={activeInstance.id}
-              mcVersions={mcVersions}
+              mcVersions={visibleMcVersions}
+              totalMcVersionsCount={mcVersions.length}
+              showOlderVersions={showOlderVersions}
+              onToggleShowOlderVersions={setShowOlderVersions}
               includeSnapshots={includeSnapshots}
               onToggleSnapshots={setIncludeSnapshots}
               onSelectInstance={setActiveInstanceId}
@@ -552,6 +758,7 @@ export default function App() {
               activeAccount={activeAccount}
               servers={servers}
               modules={modules}
+              wallet={wallet}
               uiTheme={javaSettings.mcUiTheme || 'obsidian_emerald'}
               lang={lang}
               onChangeLang={setLang}
@@ -567,7 +774,9 @@ export default function App() {
           {activeView === 'browse' && (
             <ModBrowserView
               activeInstance={activeInstance}
-              mcVersions={mcVersions}
+              mcVersions={visibleMcVersions}
+              showOlderVersions={showOlderVersions}
+              onToggleShowOlderVersions={setShowOlderVersions}
               onInstallMod={handleInstallMod}
               onImportManifestMods={handleImportManifestMods}
             />
@@ -587,6 +796,29 @@ export default function App() {
               servers={servers}
               onAddServer={handleAddServer}
               onRemoveServer={handleRemoveServer}
+            />
+          )}
+
+          {activeView === 'friends' && (
+            <FriendsView
+              activeAccount={activeAccount}
+              friends={friends}
+              wallet={wallet}
+              onAddFriend={handleAddFriend}
+              onRemoveFriend={handleRemoveFriend}
+              onSendMessage={handleSendMessage}
+              onMarkFriendRead={handleMarkFriendRead}
+              onClearChat={handleClearChat}
+            />
+          )}
+
+          {activeView === 'store' && (
+            <StoreView
+              wallet={wallet}
+              onBuyItem={handleBuyItem}
+              onEquipItem={handleEquipItem}
+              onClaimDaily={handleClaimDaily}
+              onNavigate={setActiveView}
             />
           )}
 

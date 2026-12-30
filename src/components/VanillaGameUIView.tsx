@@ -4,6 +4,7 @@ import {
   BarChart3,
   Bug,
   Check,
+  Coins,
   Globe,
   Languages,
   LogOut,
@@ -23,16 +24,19 @@ import type {
   NavView,
   PlayerAccount,
   SavedServer,
+  WalletState,
 } from '../types';
-import { ASSETS, MC_UI_THEMES } from '../lib/constants';
+import { ASSETS, MC_UI_THEMES, STORE_ITEMS } from '../lib/constants';
 import { LANGUAGES, TRANSLATIONS, type LanguageCode } from '../lib/i18n';
 import { SafeImage } from './SafeImage';
+import { StoreItemArt } from './StoreItemArt';
 
 interface VanillaGameUIViewProps {
   activeInstance: MinecraftInstance;
   activeAccount: PlayerAccount;
   servers: SavedServer[];
   modules: ClientModule[];
+  wallet: WalletState;
   uiTheme: McUiTheme;
   lang: LanguageCode;
   onChangeLang: (lang: LanguageCode) => void;
@@ -66,6 +70,7 @@ export function VanillaGameUIView({
   activeAccount,
   servers,
   modules,
+  wallet,
   uiTheme,
   lang,
   onChangeLang,
@@ -84,6 +89,10 @@ export function VanillaGameUIView({
   const theme = MC_UI_THEMES[uiTheme] || MC_UI_THEMES.obsidian_emerald;
   const enabledModules = modules.filter((m) => m.enabled);
   const currentLangObj = LANGUAGES.find((l) => l.code === lang) || LANGUAGES[0];
+  const secondsProgress = wallet.secondsPlayedInGame % 60;
+  const equippedPet = STORE_ITEMS.find((i) => i.id === wallet.equippedPetId);
+  const equippedCosmetic = STORE_ITEMS.find((i) => i.id === wallet.equippedCosmeticId);
+  const equippedEmote = STORE_ITEMS.find((i) => i.id === wallet.equippedEmoteId);
 
   const showNotice = (msg: string) => {
     setNotice(msg);
@@ -163,7 +172,27 @@ export function VanillaGameUIView({
             </span>
           </div>
 
-          <div className="flex items-center gap-2">
+          <div className="flex flex-wrap items-center gap-2">
+            {/* Live +1 Xu / 60s Playtime Tracker */}
+            <button
+              type="button"
+              onClick={() => onNavigate('store')}
+              className="inline-flex items-center gap-2 rounded-lg px-3 py-1.5 border border-amber-400/35 bg-black/60 backdrop-blur-md text-xs text-amber-200 hover:brightness-110 transition-all"
+              title="1 phút chơi trong game = +1 Xu"
+            >
+              <Coins className="h-3.5 w-3.5 text-amber-400" />
+              <span className="font-mono font-bold tabular-nums">{wallet.coins} Xu</span>
+              <span className="w-12 h-1.5 rounded-full bg-white/15 overflow-hidden">
+                <span
+                  className="block h-full bg-amber-400 transition-all duration-500"
+                  style={{ width: `${(secondsProgress / 60) * 100}%` }}
+                />
+              </span>
+              <span className="font-mono text-[10px] text-amber-300/85 tabular-nums">
+                {secondsProgress}s
+              </span>
+            </button>
+
             <button
               type="button"
               onClick={() => setScreen('language')}
@@ -184,6 +213,35 @@ export function VanillaGameUIView({
             </div>
           </div>
         </div>
+
+        {/* Equipped Store Loadout Floating Preview */}
+        {(equippedPet || equippedCosmetic || equippedEmote) && (
+          <div className="relative z-10 mt-3 self-end flex items-center gap-2 rounded-xl border border-white/12 bg-black/55 backdrop-blur-md px-3 py-1.5">
+            {equippedCosmetic && (
+              <div className="flex items-center gap-1.5 text-[11px] text-[#e5f0f0]" title={equippedCosmetic.name}>
+                <StoreItemArt kind={equippedCosmetic.iconKind} accent={equippedCosmetic.accent} secondary={equippedCosmetic.secondary} className="h-6 w-6" />
+                <span className="hidden md:inline">{equippedCosmetic.name}</span>
+              </div>
+            )}
+            {equippedPet && (
+              <div className="flex items-center gap-1.5 text-[11px] text-[#e5f0f0]" title={equippedPet.name}>
+                <StoreItemArt kind={equippedPet.iconKind} accent={equippedPet.accent} secondary={equippedPet.secondary} className="h-6 w-6" />
+                <span className="hidden md:inline">{equippedPet.name}</span>
+              </div>
+            )}
+            {equippedEmote && (
+              <button
+                type="button"
+                onClick={() => showNotice(`Đang thực hiện hành động: ${equippedEmote.name}`)}
+                className="flex items-center gap-1.5 text-[11px] text-emerald-300 hover:text-emerald-200 pl-1"
+                title={`Dùng hành động ${equippedEmote.name}`}
+              >
+                <StoreItemArt kind={equippedEmote.iconKind} accent={equippedEmote.accent} secondary={equippedEmote.secondary} className="h-6 w-6" />
+                <span className="hidden sm:inline">{equippedEmote.name}</span>
+              </button>
+            )}
+          </div>
+        )}
 
         {/* Transient In-Game Notice */}
         {notice && (

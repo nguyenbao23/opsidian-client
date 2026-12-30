@@ -29,6 +29,8 @@ import { ModDetailModal } from './ModDetailModal';
 interface ModBrowserViewProps {
   activeInstance: MinecraftInstance;
   mcVersions: string[];
+  showOlderVersions: boolean;
+  onToggleShowOlderVersions: (next: boolean) => void;
   onInstallMod: (instanceId: string, mod: InstalledMod) => void;
   onImportManifestMods: (instanceId: string, mods: InstalledMod[]) => void;
 }
@@ -64,6 +66,8 @@ const MODRINTH_CATEGORIES = [
 export function ModBrowserView({
   activeInstance,
   mcVersions,
+  showOlderVersions,
+  onToggleShowOlderVersions,
   onInstallMod,
   onImportManifestMods,
 }: ModBrowserViewProps) {
@@ -359,12 +363,27 @@ export function ModBrowserView({
             className="rounded-lg border border-[#26313d] bg-[#090c10] px-3 py-2.5 text-sm font-mono text-[#f0f4f3] focus:border-emerald-500 focus:outline-none tabular-nums"
           >
             <option value="">Mọi phiên bản</option>
-            {mcVersions.map((ver) => (
+            {(version && !mcVersions.includes(version)
+              ? [version, ...mcVersions]
+              : mcVersions
+            ).map((ver) => (
               <option key={ver} value={ver}>
                 MC {ver}
               </option>
             ))}
           </select>
+
+          <button
+            type="button"
+            onClick={() => onToggleShowOlderVersions(!showOlderVersions)}
+            className={`rounded-lg border px-3 py-2.5 text-xs font-medium transition-colors whitespace-nowrap shrink-0 ${
+              showOlderVersions
+                ? 'border-emerald-500/50 bg-emerald-500/15 text-emerald-300'
+                : 'border-[#26313d] bg-[#090c10] text-[#9eb2b6] hover:text-white'
+            }`}
+          >
+            {showOlderVersions ? 'Ẩn bản cũ' : 'Hiện bản cũ'}
+          </button>
 
           <select
             value={loader}

@@ -1,14 +1,18 @@
 import type {
   ClientModule,
   FpsConfig,
+  FriendEntry,
   JavaSettings,
   JvmPreset,
   McUiTheme,
   MinecraftInstance,
   ModLoader,
+  NewsItem,
   PlayerAccount,
   SavedServer,
+  StoreItem,
   SwordSkin,
+  WalletState,
 } from '../types';
 
 export const ASSETS = {
@@ -16,10 +20,11 @@ export const ASSETS = {
   survivalWorld: '/src/assets/images/instance_survival_world_1798614799798.jpg',
   performanceSky: '/src/assets/images/instance_performance_sky_1798614800306.jpg',
   moddedTech: '/src/assets/images/instance_modded_tech_1798614800597.jpg',
-  playerAvatar: '/src/assets/images/player_avatar_cube_1798614798847.jpg',
+  appIcon: '/assets/aistudio/app_icon_a7f538ce.png',
+  playerAvatar: '/assets/aistudio/app_icon_a7f538ce.png',
   ver121Tricky: '/src/assets/images/mc_ver_121_tricky_1798615605060.jpg',
   ver120Trails: '/src/assets/images/mc_ver_120_trails_1798615606326.jpg',
-  ver119Wild: '/assets/aistudio/image_ebdf3020.png',
+  ver119Wild: '/src/assets/images/mc_ver_119_wild_1798615607210.jpg',
   ver118Caves: '/src/assets/images/mc_ver_118_caves_1798615608744.jpg',
   ver116Nether: '/src/assets/images/mc_ver_116_nether_1798615607626.jpg',
   ver112Classic: '/src/assets/images/mc_ver_112_classic_1798615607780.jpg',
@@ -63,7 +68,7 @@ export function getVersionEraTitle(mcVersion: string): string {
   if (/^26/.test(v)) return 'Tiny Takeover';
   if (/^1\.21/.test(v)) return 'Tricky Trials';
   if (/^1\.20/.test(v)) return 'Trails & Tales';
-  if (/^1\.19/.test(v)) return 'The Wild Update';
+  if (/^1\.19/.test(v)) return 'The Wild Update · Ancient City';
   if (/^1\.18/.test(v)) return 'Caves & Cliffs II';
   if (/^1\.17/.test(v)) return 'Caves & Cliffs I';
   if (/^1\.16/.test(v)) return 'Nether Update';
@@ -82,10 +87,91 @@ export const LOADER_LABELS: Record<ModLoader, string> = {
   vanilla: 'Vanilla',
 };
 
+export function getVersionMajorKey(mcVersion: string): string | null {
+  const v = mcVersion.trim();
+  const oneMatch = v.match(/^1\.(\d+)(?:\.\d+)?$/);
+  if (oneMatch) return `1.${oneMatch[1]}`;
+  const yearMatch = v.match(/^(\d{2,})\.\d+(?:\.\d+)?$/);
+  if (yearMatch) return yearMatch[1];
+  return null;
+}
+
+export function compareMcVersionDesc(a: string, b: string): number {
+  const pa = a.trim().split('.').map((n) => Number(n));
+  const pb = b.trim().split('.').map((n) => Number(n));
+  if (pa.some(Number.isNaN) || pb.some(Number.isNaN)) return 0;
+  const len = Math.max(pa.length, pb.length);
+  for (let i = 0; i < len; i++) {
+    const da = pa[i] ?? 0;
+    const db = pb[i] ?? 0;
+    if (da !== db) return db - da;
+  }
+  return 0;
+}
+
+export function filterLatestPerMajor(versions: string[]): string[] {
+  const bestByMajor = new Map<string, string>();
+  for (const ver of versions) {
+    const key = getVersionMajorKey(ver);
+    if (!key) continue;
+    const prev = bestByMajor.get(key);
+    if (!prev || compareMcVersionDesc(ver, prev) < 0) {
+      bestByMajor.set(key, ver);
+    }
+  }
+  const seenMajors = new Set<string>();
+  const result: string[] = [];
+  for (const ver of versions) {
+    const key = getVersionMajorKey(ver);
+    if (!key) {
+      // Snapshots / non-standard entries are kept as-is when included
+      result.push(ver);
+      continue;
+    }
+    if (seenMajors.has(key)) continue;
+    if (bestByMajor.get(key) === ver) {
+      seenMajors.add(key);
+      result.push(ver);
+    }
+  }
+  return result;
+}
+
+export function filterInstancesLatestPerMajor(
+  instances: MinecraftInstance[],
+  activeInstanceId?: string
+): MinecraftInstance[] {
+  const bestVerByMajor = new Map<string, string>();
+  for (const inst of instances) {
+    const key = getVersionMajorKey(inst.mcVersion);
+    if (!key) continue;
+    const prev = bestVerByMajor.get(key);
+    if (!prev || compareMcVersionDesc(inst.mcVersion, prev) < 0) {
+      bestVerByMajor.set(key, inst.mcVersion);
+    }
+  }
+  return instances.filter((inst) => {
+    if (activeInstanceId && inst.id === activeInstanceId) return true;
+    const key = getVersionMajorKey(inst.mcVersion);
+    if (!key) return true;
+    return bestVerByMajor.get(key) === inst.mcVersion;
+  });
+}
+
 export const FALLBACK_MC_VERSIONS = [
+  '26.4.1',
+  '26.4',
+  '26.3',
+  '26.2',
+  '26.1.2',
+  '26.1.1',
+  '26.1',
+  '1.21.11',
+  '1.21.10',
+  '1.21.8',
+  '1.21.6',
+  '1.21.5',
   '1.21.4',
-  '1.21.3',
-  '1.21.2',
   '1.21.1',
   '1.21',
   '1.20.6',
@@ -99,8 +185,20 @@ export const FALLBACK_MC_VERSIONS = [
   '1.16.5',
   '1.15.2',
   '1.14.4',
+  '1.13.2',
   '1.12.2',
+  '1.11.2',
+  '1.10.2',
+  '1.9.4',
   '1.8.9',
+  '1.7.10',
+  '1.6.4',
+  '1.5.2',
+  '1.4.7',
+  '1.3.2',
+  '1.2.5',
+  '1.1',
+  '1.0',
 ];
 
 export const FPS_OPTIMIZATION_MODS = [
@@ -505,7 +603,7 @@ export const MC_UI_THEMES: Record<
 };
 
 export const OPSIDIAN_CLIENT_TAGLINE =
-  'Trình khởi chạy Minecraft Java thế hệ mới — tích hợp hơn 26 module PvP/HUD chuyên sâu, giao diện Vanilla tùy biến, tối ưu FPS tối đa, hỗ trợ tài khoản Crack & Ely.by cùng kho Modrinth & CurseForge.';
+  'Trình khởi chạy Minecraft Java thế hệ mới — tích hợp 54 module PvP/HUD chuyên sâu, giao diện Vanilla tùy biến, tối ưu FPS tối đa, hỗ trợ tài khoản Crack & Ely.by cùng kho Modrinth & CurseForge.';
 
 export const DEFAULT_MODULES: ClientModule[] = [
   { id: 'fps', name: 'FPS Display', category: 'hud', description: 'Hiển thị số khung hình mỗi giây trực tiếp trên màn hình.', enabled: true, scale: 1, accentColor: '#10b981', position: 'top-left' },
@@ -534,6 +632,34 @@ export const DEFAULT_MODULES: ClientModule[] = [
   { id: 'timechanger', name: 'Time Changer', category: 'visual', description: 'Khóa thời gian hiển thị Ban ngày / Hoàng hôn / Nửa đêm.', enabled: false, scale: 1, accentColor: '#facc15', position: 'center' },
   { id: 'weather', name: 'Clear Weather', category: 'performance', description: 'Ẩn hiệu ứng mưa tuyết giúp nhìn rõ và tăng FPS.', enabled: true, scale: 1, accentColor: '#22d3ee', position: 'center' },
   { id: 'entityopt', name: 'Smart Entity Culling', category: 'performance', description: 'Tự bỏ vẽ entity/khối bị tường che khuất để kéo FPS.', enabled: true, scale: 1, accentColor: '#10b981', position: 'center' },
+  { id: 'attack_indicator', name: 'Attack Cooldown Bar', category: 'pvp', description: 'Thanh nạp đòn đánh PvP 1.9+ ngay dưới tâm ngắm giúp canh crit chuẩn.', enabled: true, scale: 1, accentColor: '#10b981', position: 'center' },
+  { id: 'no_hurtcam', name: 'No HurtCam', category: 'pvp', description: 'Giảm rung màn hình khi nhận sát thương để giữ tâm ngắm ổn định.', enabled: true, scale: 1, accentColor: '#f43f5e', position: 'center' },
+  { id: 'cps_graph', name: 'CPS Graph', category: 'pvp', description: 'Biểu đồ nhịp click chuột trái / phải trực quan theo thời gian thực.', enabled: false, scale: 1, accentColor: '#22d3ee', position: 'top-left' },
+  { id: 'hit_counter', name: 'Hit Counter', category: 'pvp', description: 'Thống kê tổng số đòn đánh trúng đối thủ trong phiên chơi hiện tại.', enabled: false, scale: 1, accentColor: '#fb923c', position: 'top-right' },
+  { id: 'sprint_indicator', name: 'Sprint Velocity', category: 'pvp', description: 'Hiển thị tốc độ di chuyển (m/s) và trạng thái W-Tap khi giao tranh.', enabled: false, scale: 1, accentColor: '#10b981', position: 'bottom-left' },
+  { id: 'biome_display', name: 'Biome Display', category: 'hud', description: 'Hiển thị tên quần xã sinh vật (Biome) hiện tại ngay trên HUD.', enabled: true, scale: 1, accentColor: '#10b981', position: 'top-left' },
+  { id: 'server_address', name: 'Server IP Display', category: 'hud', description: 'Ghi tên miền máy chủ đang kết nối ở góc màn hình khi quay video.', enabled: false, scale: 1, accentColor: '#38bdf8', position: 'top-right' },
+  { id: 'pack_display', name: 'Resource Pack Display', category: 'hud', description: 'Hiển thị tên gói texture pack đang kích hoạt trong game.', enabled: false, scale: 1, accentColor: '#a855f7', position: 'bottom-left' },
+  { id: 'playtime', name: 'Session Playtime', category: 'utility', description: 'Đồng hồ đếm thời gian đã chơi liên tục trong phiên hiện tại.', enabled: false, scale: 1, accentColor: '#94a3b8', position: 'top-right' },
+  { id: 'waypoint', name: 'Waypoints & Death Mark', category: 'utility', description: 'Lưu tọa độ nhà, hầm mỏ và tự đánh dấu vị trí tử vong.', enabled: true, scale: 1, accentColor: '#22d3ee', position: 'center', keybind: 'B' },
+  { id: 'auto_gg', name: 'Auto GG', category: 'utility', description: 'Tự động gửi lời chúc GG sau mỗi ván minigame kết thúc.', enabled: false, scale: 1, accentColor: '#facc15', position: 'center' },
+  { id: 'block_outline', name: 'Custom Block Outline', category: 'visual', description: 'Đổi màu viền và hiệu ứng phát sáng của khối đang nhắm tới.', enabled: true, scale: 1, accentColor: '#a855f7', position: 'center' },
+  { id: 'damage_tint', name: 'Low Health Vignette', category: 'visual', description: 'Cảnh báo viền màn hình đỏ nhẹ khi máu giảm dưới 4 tim.', enabled: true, scale: 1, accentColor: '#f43f5e', position: 'center' },
+  { id: 'shiny_pots', name: 'Enchanted Potion Glint', category: 'visual', description: 'Khôi phục ánh lấp lánh đẹp mắt cho bình thuốc và táo vàng.', enabled: false, scale: 1, accentColor: '#a855f7', position: 'center' },
+  { id: 'item_physics', name: 'Item Physics 3D', category: 'visual', description: 'Vật phẩm rơi xuống đất nằm nghiêng chân thực thay vì xoay lơ lửng.', enabled: true, scale: 1, accentColor: '#38bdf8', position: 'center' },
+  { id: 'particle_limiter', name: 'Particle Limiter', category: 'performance', description: 'Giới hạn số hạt nổ, khói và ma thuật tối đa để tránh tụt FPS đột ngột.', enabled: true, scale: 1, accentColor: '#10b981', position: 'center' },
+  { id: 'totem_counter', name: 'Totem Counter', category: 'pvp', description: 'Đếm nhanh số Totem of Undying còn lại trong túi và tay phụ khi Crystal PvP.', enabled: true, scale: 1, accentColor: '#facc15', position: 'bottom-right' },
+  { id: 'arrow_counter', name: 'Arrow Counter', category: 'pvp', description: 'Hiển thị tổng số mũi tên hiện có ngay cạnh tâm ngắm hoặc hotbar.', enabled: false, scale: 1, accentColor: '#94a3b8', position: 'bottom-right' },
+  { id: 'entity_health', name: 'Target Health Bar', category: 'pvp', description: 'Hiện thanh máu gọn nhẹ của người chơi hoặc boss đang nhắm tới.', enabled: true, scale: 1, accentColor: '#f43f5e', position: 'top-right' },
+  { id: 'armor_enchant', name: 'Enchantment Shimmer', category: 'visual', description: 'Làm nổi bật hoặc tắt ánh phù phép trên giáp để tăng độ rõ khi PvP.', enabled: false, scale: 1, accentColor: '#a855f7', position: 'center' },
+  { id: 'potion_timer_bar', name: 'Potion Progress Bar', category: 'hud', description: 'Hiển thị thanh thời gian cạn dần dưới từng biểu tượng thuốc.', enabled: true, scale: 1, accentColor: '#a855f7', position: 'bottom-left' },
+  { id: 'block_info', name: 'Look-At Block Info', category: 'hud', description: 'Hiện tên khối, công cụ đào tối ưu và độ cứng khi nhìn vào block.', enabled: false, scale: 1, accentColor: '#10b981', position: 'top-right' },
+  { id: 'chat_timestamps', name: 'Chat Timestamps', category: 'hud', description: 'Tự thêm giờ gửi [HH:mm] phía trước mỗi tin nhắn trong khung chat.', enabled: true, scale: 1, accentColor: '#38bdf8', position: 'bottom-left' },
+  { id: 'compact_chat', name: 'Compact Chat', category: 'utility', description: 'Gộp các dòng tin nhắn trùng lặp thành (x2), (x3) giúp khung chat gọn hơn.', enabled: true, scale: 1, accentColor: '#10b981', position: 'bottom-left' },
+  { id: 'fov_changer', name: 'Static FOV Lock', category: 'visual', description: 'Giữ nguyên góc nhìn FOV ổn định khi uống Speed hoặc kéo cung.', enabled: false, scale: 1, accentColor: '#22d3ee', position: 'center' },
+  { id: 'chunk_border_toggle', name: 'Quick Chunk Borders', category: 'utility', description: 'Bật/tắt đường biên chunk nhanh chỉ bằng một phím tắt.', enabled: false, scale: 1, accentColor: '#facc15', position: 'center', keybind: 'F9' },
+  { id: 'memory_cleaner', name: 'Auto RAM Cleaner', category: 'performance', description: 'Tự động thu dọn bộ nhớ rác khi RAM vượt ngưỡng để tránh giật đứng hình.', enabled: true, scale: 1, accentColor: '#10b981', position: 'top-right' },
+  { id: 'screenshot_share', name: 'Quick Screenshot', category: 'utility', description: 'Chụp màn hình không nén và tự sao chép ảnh vào clipboard ngay lập tức.', enabled: true, scale: 1, accentColor: '#a855f7', position: 'center', keybind: 'F2' },
 ];
 
 export const MODULE_PRESETS: Array<{
@@ -545,26 +671,26 @@ export const MODULE_PRESETS: Array<{
   {
     id: 'pvp_pro',
     label: 'PvP Pro',
-    description: 'Đầy đủ Keystrokes, CPS, Combo, Armor, Low Fire và 1.7 Animations.',
-    enabledIds: ['fps', 'cps', 'keystrokes', 'ping', 'armor', 'togglesprint', 'crosshair', 'combo', 'items', 'scoreboard', 'lowfire', 'oldanim', 'fullbright', 'zoom', 'freelook', 'entityopt'],
+    description: 'Đầy đủ Keystrokes, CPS, Combo, Armor, Attack Bar, No HurtCam & Low Fire.',
+    enabledIds: ['fps', 'cps', 'keystrokes', 'ping', 'armor', 'togglesprint', 'crosshair', 'combo', 'items', 'scoreboard', 'lowfire', 'oldanim', 'attack_indicator', 'no_hurtcam', 'fullbright', 'zoom', 'freelook', 'entityopt', 'particle_limiter'],
   },
   {
     id: 'bedwars',
     label: 'BedWars / SkyWars',
     description: 'Tập trung tầm nhìn rõ, phóng to, đếm tài nguyên và FPS ổn định.',
-    enabledIds: ['fps', 'cps', 'keystrokes', 'ping', 'armor', 'togglesprint', 'crosshair', 'scoreboard', 'lowfire', 'zoom', 'fullbright', 'weather', 'entityopt'],
+    enabledIds: ['fps', 'cps', 'keystrokes', 'ping', 'armor', 'togglesprint', 'crosshair', 'scoreboard', 'lowfire', 'no_hurtcam', 'zoom', 'fullbright', 'weather', 'entityopt', 'particle_limiter', 'auto_gg'],
   },
   {
     id: 'survival',
     label: 'Survival Clean',
-    description: 'Gọn nhẹ cho sinh tồn: Tọa độ, la bàn, thuốc, đồng hồ và tối ưu FPS.',
-    enabledIds: ['fps', 'coords', 'direction', 'potions', 'clock', 'memory', 'zoom', 'fullbright', 'entityopt'],
+    description: 'Gọn nhẹ cho sinh tồn: Tọa độ, Biome, Waypoints, thuốc, đồng hồ & tối ưu FPS.',
+    enabledIds: ['fps', 'coords', 'biome_display', 'direction', 'potions', 'clock', 'memory', 'waypoint', 'item_physics', 'zoom', 'fullbright', 'entityopt'],
   },
   {
     id: 'minimal',
     label: 'Siêu tối giản',
-    description: 'Chỉ giữ lại FPS, Ping và Tâm ngắm.',
-    enabledIds: ['fps', 'ping', 'crosshair', 'entityopt'],
+    description: 'Chỉ giữ lại FPS, Ping, Tâm ngắm và tối ưu hạt.',
+    enabledIds: ['fps', 'ping', 'crosshair', 'entityopt', 'particle_limiter'],
   },
 ];
 
@@ -710,9 +836,9 @@ export const DEFAULT_ACCOUNTS: PlayerAccount[] = [
 export const DEFAULT_INSTANCES: MinecraftInstance[] = [
   {
     id: 'ops-1214-fabric',
-    name: 'Opsidian 1.21.4',
+    name: 'Opsidian 1.21.11',
     description: OPSIDIAN_CLIENT_TAGLINE,
-    mcVersion: '1.21.4',
+    mcVersion: '1.21.11',
     loader: 'fabric',
     loaderVersion: '0.16.10',
     coverImage: ASSETS.ver121Tricky,
@@ -722,9 +848,9 @@ export const DEFAULT_INSTANCES: MinecraftInstance[] = [
   },
   {
     id: 'ops-26-tiny',
-    name: 'Opsidian 26.1',
+    name: 'Opsidian 26.4.1',
     description: 'Phiên bản mới nhất với thế giới sinh động và hiệu năng tối đa.',
-    mcVersion: '26.1',
+    mcVersion: '26.4.1',
     loader: 'fabric',
     loaderVersion: '0.16.10',
     coverImage: ASSETS.ver26Tiny,
@@ -746,9 +872,9 @@ export const DEFAULT_INSTANCES: MinecraftInstance[] = [
   },
   {
     id: 'ops-1204-fabric',
-    name: 'Opsidian 1.20.4',
+    name: 'Opsidian 1.20.6',
     description: 'Rừng anh đào Trails & Tales nhẹ nhàng với Shader và HUD sắc nét.',
-    mcVersion: '1.20.4',
+    mcVersion: '1.20.6',
     loader: 'fabric',
     loaderVersion: '0.16.9',
     coverImage: ASSETS.ver120Trails,
@@ -901,3 +1027,131 @@ export function getSuggestedJavaTarget(mcVersion: string): '21' | '17' | '8' {
   if (minor >= 17) return '17';
   return '8';
 }
+
+export const NEWS_ITEMS: NewsItem[] = [
+  {
+    id: 'news-advent-2026',
+    title: 'Chuỗi điểm danh cuối năm 2026',
+    badge: 'SỰ KIỆN XU',
+    summary: 'Đăng nhập mỗi ngày và chơi trong game (1 phút = 1 Xu) để nhận thưởng Cosmetic, Emote & Pet miễn phí.',
+    content:
+      'Chào mừng mùa sự kiện 2026 trên Opsidian Client! Mỗi phút bạn mở màn hình trò chơi, hệ thống sẽ tự cộng +1 Xu trực tiếp vào ví. Kết hợp điểm danh hàng ngày tại Cửa hàng để tích lũy chuỗi thưởng +15 Xu mỗi ngày và mở khóa Cánh Rồng Lục Bảo, Rồng Ender Mini cùng nhiều hành động độc quyền.',
+    image: ASSETS.ver26Tiny,
+    date: '30/12/2026',
+    actionView: 'store',
+    actionLabel: 'Mở Cửa hàng & Nhận Xu',
+  },
+  {
+    id: 'news-mc-264',
+    title: 'Phiên bản mới 26.4.1 đã sẵn sàng',
+    badge: 'CẬP NHẬT MỚI',
+    summary: 'Hỗ trợ đầy đủ dòng 26.4.1 và 1.21.11, mặc định lọc bản vá mới nhất cho gọn nhẹ và dễ chọn.',
+    content:
+      'Opsidian Client đã đồng bộ trực tiếp với danh sách Mojang mới nhất, bao gồm 26.4.1, 1.21.11, 1.20.6, 1.19.4 (Ancient City) và 1.8.9. Bạn có thể bật nút Hiện phiên bản cũ bất cứ lúc nào nếu cần quay lại các bản vá trước đó.',
+    image: ASSETS.ver121Tricky,
+    date: '29/12/2026',
+    actionView: 'instances',
+    actionLabel: 'Xem Phiên bản',
+  },
+  {
+    id: 'news-54-modules',
+    title: 'Nâng cấp lên 54 Module PvP & HUD',
+    badge: 'MODULE MỚI',
+    summary: 'Bổ sung Totem Counter, Target Health Bar, Armor Icons 4 chất liệu, Compact Chat và Auto RAM Cleaner.',
+    content:
+      'Kho module trong game vừa được bổ sung thêm 12 tính năng thực chiến mới, nâng tổng số lên 54 module. Đặc biệt phần Armor Status đã đổi sang hiển thị hình ảnh mũ, giáp, quần, giày trực quan (Netherite, Diamond, Iron, Gold) kèm thanh độ bền rõ nét.',
+    image: ASSETS.ver119Wild,
+    date: '28/12/2026',
+    actionView: 'modules',
+    actionLabel: 'Mở Module HUD',
+  },
+  {
+    id: 'news-friends-chat',
+    title: 'Ra mắt Hệ thống Bạn bè & Nhắn tin',
+    badge: 'CỘNG ĐỒNG',
+    summary: 'Kết bạn theo tên người chơi, trò chuyện trực tiếp và gửi nhanh hành động bạn đã sở hữu trong Cửa hàng.',
+    content:
+      'Mục Bạn bè mới cho phép bạn thêm nhanh đồng đội theo username, theo dõi trạng thái trực tuyến và phiên bản họ đang chơi, cũng như nhắn tin và khoe các hành động (Emote) mới mua bằng Xu.',
+    image: ASSETS.ver120Trails,
+    date: '27/12/2026',
+    actionView: 'friends',
+    actionLabel: 'Mở Bạn bè',
+  },
+];
+
+export const STORE_ITEMS: StoreItem[] = [
+  // 6 Hành động (Emotes)
+  { id: 'emote-wave', name: 'Vẫy tay chào', category: 'emote', rarity: 'common', price: 15, description: 'Cử chỉ chào hỏi thân thiện khi gặp đồng đội ở sảnh.', accent: '#10b981', secondary: '#a7f3d0', iconKind: 'wave' },
+  { id: 'emote-clap', name: 'Vỗ tay chúc mừng', category: 'emote', rarity: 'common', price: 20, description: 'Thể hiện sự tôn trọng sau một pha clutch đỉnh cao.', accent: '#38bdf8', secondary: '#bae6fd', iconKind: 'clap' },
+  { id: 'emote-bow', name: 'Cúi chào Hiệp sĩ', category: 'emote', rarity: 'rare', price: 35, description: 'Động tác cúi đầu lịch lãm trước mỗi trận duel PvP.', accent: '#a855f7', secondary: '#e9d5ff', iconKind: 'bow' },
+  { id: 'emote-victory', name: 'Nhảy Victory', category: 'emote', rarity: 'rare', price: 45, description: 'Ăn mừng chiến thắng BedWars & SkyWars đầy năng lượng.', accent: '#facc15', secondary: '#fef08a', iconKind: 'victory' },
+  { id: 'emote-sword-dance', name: 'Múa kiếm Obsidian', category: 'emote', rarity: 'epic', price: 80, description: 'Xoay kiếm ánh lục bảo kèm vệt sáng vòng cung.', accent: '#10b981', secondary: '#8b5cf6', iconKind: 'sword_dance' },
+  { id: 'emote-fireworks', name: 'Tung Hoa Lửa', category: 'emote', rarity: 'legendary', price: 120, description: 'Bắn chùm pháo hoa lục bảo tím rực rỡ quanh nhân vật.', accent: '#f43f5e', secondary: '#facc15', iconKind: 'fireworks' },
+
+  // 6 Cosmetic
+  { id: 'cos-cloak-void', name: 'Áo choàng Void', category: 'cosmetic', rarity: 'rare', price: 40, description: 'Áo choàng tím đen lấy cảm hứng từ không gian The End.', accent: '#8b5cf6', secondary: '#38bdf8', iconKind: 'cloak_void' },
+  { id: 'cos-cloak-nether', name: 'Áo choàng Crimson', category: 'cosmetic', rarity: 'rare', price: 45, description: 'Áo choàng đỏ rực đầy khí chất chiến binh Nether.', accent: '#f43f5e', secondary: '#fb923c', iconKind: 'cloak_nether' },
+  { id: 'cos-backpack', name: 'Balo Thám Hiểm', category: 'cosmetic', rarity: 'common', price: 30, description: 'Balo da cổ điển mang theo phong cách sinh tồn.', accent: '#d97706', secondary: '#fde68a', iconKind: 'backpack' },
+  { id: 'cos-crown', name: 'Vương miện Hắc Diện', category: 'cosmetic', rarity: 'epic', price: 90, description: 'Vương miện vàng đính ngọc lục bảo sang trọng trên đầu.', accent: '#facc15', secondary: '#10b981', iconKind: 'crown' },
+  { id: 'cos-aura-diamond', name: 'Hào quang Kim Cương', category: 'cosmetic', rarity: 'epic', price: 95, description: 'Vòng sáng xanh băng lấp lánh xoay quanh bước chân.', accent: '#22d3ee', secondary: '#93c5fd', iconKind: 'aura' },
+  { id: 'cos-wings-emerald', name: 'Cánh Rồng Lục Bảo', category: 'cosmetic', rarity: 'legendary', price: 150, description: 'Đôi cánh cơ khí sắc nét phát sáng màu ngọc Opsidian.', accent: '#10b981', secondary: '#2dd4bf', iconKind: 'wings' },
+
+  // 6 Pet
+  { id: 'pet-slime', name: 'Slime Phát Sáng', category: 'pet', rarity: 'common', price: 25, description: 'Chú slime xanh nhảy tưng tưng đáng yêu đi theo bạn.', accent: '#4ade80', secondary: '#bbf7d0', iconKind: 'slime' },
+  { id: 'pet-fox', name: 'Cáo Tuyết', category: 'pet', rarity: 'rare', price: 50, description: 'Cáo trắng tai vểnh nhanh nhẹn chạy quanh nhân vật.', accent: '#e2e8f0', secondary: '#38bdf8', iconKind: 'fox' },
+  { id: 'pet-axolotl', name: 'Axolotl Ngọc', category: 'pet', rarity: 'rare', price: 55, description: 'Axolotl màu hồng tím bơi lơ lửng cực kỳ dễ thương.', accent: '#f472b6', secondary: '#fbcfe8', iconKind: 'axolotl' },
+  { id: 'pet-phantom', name: 'Dơi Phantom Mini', category: 'pet', rarity: 'epic', price: 85, description: 'Bóng phantom tí hon bay lượn với đôi mắt phát sáng.', accent: '#6366f1', secondary: '#a5b4fc', iconKind: 'phantom' },
+  { id: 'pet-golem', name: 'Golem Sắt Tí Hon', category: 'pet', rarity: 'epic', price: 95, description: 'Vệ sĩ sắt nhỏ bé cầm bông hoa anh túc bảo vệ bạn.', accent: '#cbd5e1', secondary: '#f43f5e', iconKind: 'golem' },
+  { id: 'pet-dragon', name: 'Rồng Ender Mini', category: 'pet', rarity: 'legendary', price: 180, description: 'Chú rồng huyền thoại mắt tím bay bên vai người chơi.', accent: '#a855f7', secondary: '#10b981', iconKind: 'dragon' },
+];
+
+export const DEFAULT_FRIENDS: FriendEntry[] = [
+  {
+    id: 'fr-opsidian-vn',
+    username: 'OpsidianVN',
+    status: 'ingame',
+    playingVersion: '1.21.11',
+    unread: 1,
+    createdAt: '2026-12-28T08:00:00.000Z',
+    messages: [
+      {
+        id: 'msg-welcome-1',
+        sender: 'them',
+        text: 'Chào mừng tới Opsidian Client! Vào BedWars 1.8.9 hoặc sinh tồn 1.21.11 chung nhé.',
+        sentAt: '09:12',
+      },
+    ],
+  },
+  {
+    id: 'fr-kuro-blade',
+    username: 'KuroBlade',
+    status: 'online',
+    unread: 0,
+    createdAt: '2026-12-27T15:30:00.000Z',
+    messages: [
+      {
+        id: 'msg-kuro-1',
+        sender: 'them',
+        text: 'Đang cày xu trong game để mua Cánh Rồng Lục Bảo đây!',
+        sentAt: '18:40',
+      },
+    ],
+  },
+  {
+    id: 'fr-emerald-knight',
+    username: 'EmeraldKnight',
+    status: 'ingame',
+    playingVersion: '26.4.1',
+    unread: 0,
+    createdAt: '2026-12-26T10:00:00.000Z',
+    messages: [],
+  },
+];
+
+export const DEFAULT_WALLET: WalletState = {
+  coins: 25,
+  secondsPlayedInGame: 0,
+  ownedItemIds: ['emote-wave'],
+  equippedEmoteId: 'emote-wave',
+  dailyStreak: 0,
+};

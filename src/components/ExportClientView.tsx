@@ -201,6 +201,38 @@ public class OpsidianClient extends JFrame {
         </div>
       )}
 
+      {/* 3-Step Quick Export Guide */}
+      <section className="rounded-xl border border-[#202831] bg-[#0f1317] p-5 space-y-4">
+        <h2 className="font-display text-base font-bold text-[#f0f4f3]">
+          Cách xuất &amp; chạy trò chơi (3 bước đơn giản)
+        </h2>
+        <div className="grid grid-cols-1 md:grid-cols-3 gap-4 text-xs">
+          {[
+            {
+              step: '01',
+              title: 'Chọn phiên bản & mod',
+              text: 'Mở tab Phiên bản để chọn bản Minecraft, thêm mod ở tab Tìm mod và chọn tài khoản Crack hoặc Ely.by.',
+            },
+            {
+              step: '02',
+              title: 'Xuất gói trò chơi',
+              text: 'Bật ô đính kèm sẵn file .jar bên dưới rồi nhấn Tải Opsidian Java (.zip) ở góc trên phải.',
+            },
+            {
+              step: '03',
+              title: 'Giải nén & chơi ngay',
+              text: 'Giải nén file .zip vừa tải, đảm bảo máy có Java 21 (cho 1.21+), sau đó chạy run.bat (Windows) hoặc run.sh (macOS/Linux).',
+            },
+          ].map((item) => (
+            <div key={item.step} className="rounded-lg border border-[#1c242e] bg-[#0a0d11] p-4 space-y-1.5">
+              <div className="font-mono text-[11px] font-bold text-emerald-400">BƯỚC {item.step}</div>
+              <div className="font-display text-sm font-semibold text-[#eef4f3]">{item.title}</div>
+              <p className="text-[#8ba0a5] leading-relaxed">{item.text}</p>
+            </div>
+          ))}
+        </div>
+      </section>
+
       {/* Download Channels */}
       <section className="grid grid-cols-1 md:grid-cols-2 gap-5">
         <div className="rounded-xl border border-[#202831] bg-[#0f1317] p-6 space-y-4">

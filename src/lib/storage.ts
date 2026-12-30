@@ -30,11 +30,13 @@ export function loadInstances(): MinecraftInstance[] {
     const parsed = JSON.parse(raw) as unknown;
     if (!Array.isArray(parsed) || parsed.length === 0) return DEFAULT_INSTANCES;
     const migrated = (parsed as MinecraftInstance[]).map((inst) => {
-      const nextName = inst.name.startsWith('Opsidian ')
-        ? `Opsidian ${inst.mcVersion}`
-        : `Opsidian ${inst.mcVersion}`;
-      const nextCover = /^1\.19(\.|$)/.test(inst.mcVersion)
-        ? '/assets/aistudio/image_ebdf3020.png'
+      let nextVersion = inst.mcVersion;
+      if (inst.id === 'ops-1214-fabric' && inst.mcVersion === '1.21.4') nextVersion = '1.21.11';
+      if (inst.id === 'ops-26-tiny' && inst.mcVersion === '26.1') nextVersion = '26.4.1';
+      if (inst.id === 'ops-1204-fabric' && inst.mcVersion === '1.20.4') nextVersion = '1.20.6';
+      const nextName = `Opsidian ${nextVersion}`;
+      const nextCover = /^1\.19(\.|$)/.test(nextVersion)
+        ? '/src/assets/images/mc_ver_119_wild_1798615607210.jpg'
         : inst.coverImage;
       const needsTagline =
         inst.id === 'ops-1214-fabric' ||
@@ -42,6 +44,7 @@ export function loadInstances(): MinecraftInstance[] {
         /lunar|badlion/i.test(inst.description);
       return {
         ...inst,
+        mcVersion: nextVersion,
         name: nextName,
         coverImage: nextCover,
         description: needsTagline ? OPSIDIAN_CLIENT_TAGLINE : inst.description,
@@ -52,6 +55,24 @@ export function loadInstances(): MinecraftInstance[] {
     return [...migrated, ...additions];
   } catch {
     return DEFAULT_INSTANCES;
+  }
+}
+
+const SHOW_OLDER_VERSIONS_KEY = 'opsidian_show_older_versions_v1';
+
+export function loadShowOlderVersions(): boolean {
+  try {
+    return localStorage.getItem(SHOW_OLDER_VERSIONS_KEY) === '1';
+  } catch {
+    return false;
+  }
+}
+
+export function saveShowOlderVersions(show: boolean): void {
+  try {
+    localStorage.setItem(SHOW_OLDER_VERSIONS_KEY, show ? '1' : '0');
+  } catch {
+    // ignore
   }
 }
 
@@ -198,6 +219,66 @@ export function loadModules(): ClientModule[] {
 export function saveModules(modules: ClientModule[]): void {
   try {
     localStorage.setItem(MODULES_KEY, JSON.stringify(modules));
+  } catch {
+    // ignore
+  }
+}
+
+const READ_NEWS_KEY = 'opsidian_read_news_v1';
+const FRIENDS_KEY = 'opsidian_friends_v1';
+const WALLET_KEY = 'opsidian_wallet_v1';
+
+export function loadReadNewsIds(): string[] {
+  try {
+    const raw = localStorage.getItem(READ_NEWS_KEY);
+    if (!raw) return [];
+    const parsed = JSON.parse(raw) as unknown;
+    return Array.isArray(parsed) ? (parsed as string[]) : [];
+  } catch {
+    return [];
+  }
+}
+
+export function saveReadNewsIds(ids: string[]): void {
+  try {
+    localStorage.setItem(READ_NEWS_KEY, JSON.stringify(ids));
+  } catch {
+    // ignore
+  }
+}
+
+export function loadFriends(fallback: import('../types').FriendEntry[]): import('../types').FriendEntry[] {
+  try {
+    const raw = localStorage.getItem(FRIENDS_KEY);
+    if (!raw) return fallback;
+    const parsed = JSON.parse(raw) as unknown;
+    return Array.isArray(parsed) ? (parsed as import('../types').FriendEntry[]) : fallback;
+  } catch {
+    return fallback;
+  }
+}
+
+export function saveFriends(friends: import('../types').FriendEntry[]): void {
+  try {
+    localStorage.setItem(FRIENDS_KEY, JSON.stringify(friends));
+  } catch {
+    // ignore
+  }
+}
+
+export function loadWallet(fallback: import('../types').WalletState): import('../types').WalletState {
+  try {
+    const raw = localStorage.getItem(WALLET_KEY);
+    if (!raw) return fallback;
+    return { ...fallback, ...(JSON.parse(raw) as Partial<import('../types').WalletState>) };
+  } catch {
+    return fallback;
+  }
+}
+
+export function saveWallet(wallet: import('../types').WalletState): void {
+  try {
+    localStorage.setItem(WALLET_KEY, JSON.stringify(wallet));
   } catch {
     // ignore
   }

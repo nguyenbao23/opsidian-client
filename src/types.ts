@@ -8,6 +8,8 @@ export type NavView =
   | 'browse'
   | 'fps'
   | 'servers'
+  | 'friends'
+  | 'store'
   | 'accounts'
   | 'gameui'
   | 'java'
@@ -212,4 +214,59 @@ export interface MojangVersionItem {
 export interface CurseForgeStatus {
   configured: boolean;
   message: string;
+}
+
+export interface NewsItem {
+  id: string;
+  title: string;
+  badge: string;
+  summary: string;
+  content: string;
+  image: string;
+  date: string;
+  actionView?: NavView;
+  actionLabel?: string;
+}
+
+export interface FriendMessage {
+  id: string;
+  sender: 'me' | 'them';
+  text: string;
+  sentAt: string;
+}
+
+export interface FriendEntry {
+  id: string;
+  username: string;
+  status: 'online' | 'ingame' | 'offline';
+  playingVersion?: string;
+  unread: number;
+  messages: FriendMessage[];
+  createdAt: string;
+}
+
+export type StoreCategory = 'emote' | 'cosmetic' | 'pet';
+export type StoreRarity = 'common' | 'rare' | 'epic' | 'legendary';
+
+export interface StoreItem {
+  id: string;
+  name: string;
+  category: StoreCategory;
+  rarity: StoreRarity;
+  price: number;
+  description: string;
+  accent: string;
+  secondary: string;
+  iconKind: string;
+}
+
+export interface WalletState {
+  coins: number;
+  secondsPlayedInGame: number;
+  ownedItemIds: string[];
+  equippedEmoteId?: string;
+  equippedCosmeticId?: string;
+  equippedPetId?: string;
+  lastDailyClaimDate?: string;
+  dailyStreak: number;
 }

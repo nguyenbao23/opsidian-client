@@ -164,7 +164,7 @@ export function SwordCursor({ enabled, soundEnabled, skin }: SwordCursorProps) {
       className="pointer-events-none fixed inset-0 z-[9999] overflow-hidden"
       aria-hidden="true"
     >
-      {/* Forward-directed slash crescent positioned cleanly ahead of the blade tip */}
+      {/* Slash crescent hugging the blade cutting edge */}
       {slashes.map((slash) => (
         <div
           key={slash.id}
@@ -172,50 +172,50 @@ export function SwordCursor({ enabled, soundEnabled, skin }: SwordCursorProps) {
           style={{ left: `${slash.x}px`, top: `${slash.y}px` }}
         >
           <svg
-            width="92"
-            height="92"
-            viewBox="0 0 92 92"
+            width="66"
+            height="66"
+            viewBox="0 0 66 66"
             className="slash-arc-fx absolute"
             style={{
-              left: '-38px',
-              top: '-38px',
-              filter: `drop-shadow(0 0 8px ${palette.mid})`,
+              left: '-14px',
+              top: '-14px',
+              filter: `drop-shadow(0 0 6px ${palette.mid})`,
             }}
           >
             <defs>
               <linearGradient
                 id={`slash-grad-${slash.id}`}
-                x1="85%"
-                y1="15%"
-                x2="15%"
-                y2="85%"
+                x1="88%"
+                y1="14%"
+                x2="12%"
+                y2="86%"
               >
                 <stop offset="0%" stopColor={palette.tip} stopOpacity="0.98" />
                 <stop offset="55%" stopColor={palette.mid} stopOpacity="0.88" />
-                <stop offset="100%" stopColor={palette.base} stopOpacity="0.1" />
+                <stop offset="100%" stopColor={palette.base} stopOpacity="0.08" />
               </linearGradient>
             </defs>
             <path
-              d="M 18 70 Q 10 22 66 12 Q 26 28 18 70 Z"
+              d="M 13 51 Q 7 16 49 9 Q 19 21 13 51 Z"
               fill={`url(#slash-grad-${slash.id})`}
-              transform={slash.flip ? 'translate(92,0) scale(-1,1) rotate(90 46 46)' : undefined}
+              transform={slash.flip ? 'translate(66,0) scale(-1,1) rotate(90 33 33)' : undefined}
             />
           </svg>
 
-          {/* Tight forward energy streaks aligned along the strike direction (no random scattering) */}
+          {/* Compact streaks hugging the blade tip */}
           {[
-            { x: '-26px', y: '-26px', c: palette.tip },
-            { x: '-34px', y: '-12px', c: palette.mid },
-            { x: '-12px', y: '-34px', c: palette.guard },
+            { x: '-14px', y: '-14px', c: palette.tip },
+            { x: '-19px', y: '-6px', c: palette.mid },
+            { x: '-6px', y: '-19px', c: palette.guard },
           ].map((spark, i) => (
             <span
               key={i}
-              className="spark-particle-fx absolute h-1 w-3 rounded-full"
+              className="spark-particle-fx absolute h-0.5 w-2.5 rounded-full"
               style={
                 {
                   backgroundColor: spark.c,
-                  left: '-22px',
-                  top: '-22px',
+                  left: '-13px',
+                  top: '-13px',
                   transform: 'rotate(45deg)',
                   '--spark-x': spark.x,
                   '--spark-y': spark.y,

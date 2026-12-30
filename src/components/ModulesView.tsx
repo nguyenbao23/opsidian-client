@@ -34,6 +34,99 @@ const CATEGORIES: Array<{ id: 'all' | ModuleCategory; label: string; icon: typeo
 
 const ACCENT_SWATCHES = ['#10b981', '#a855f7', '#22d3ee', '#f43f5e', '#fb923c', '#facc15'];
 
+type ArmorMaterial = 'netherite' | 'diamond' | 'iron' | 'gold';
+type ArmorSlot = 'helmet' | 'chestplate' | 'leggings' | 'boots';
+
+const ARMOR_PALETTES: Record<
+  ArmorMaterial,
+  { label: string; main: string; light: string; dark: string; outline: string; swatch: string }
+> = {
+  netherite: {
+    label: 'Netherite',
+    main: '#4b4146',
+    light: '#76666d',
+    dark: '#31292d',
+    outline: '#161114',
+    swatch: '#574a50',
+  },
+  diamond: {
+    label: 'Diamond',
+    main: '#2dd4c8',
+    light: '#a5f3fc',
+    dark: '#0e7490',
+    outline: '#083344',
+    swatch: '#22d3ee',
+  },
+  iron: {
+    label: 'Iron',
+    main: '#cbd5e1',
+    light: '#f8fafc',
+    dark: '#64748b',
+    outline: '#1e293b',
+    swatch: '#cbd5e1',
+  },
+  gold: {
+    label: 'Gold',
+    main: '#facc15',
+    light: '#fef08a',
+    dark: '#ca8a04',
+    outline: '#422006',
+    swatch: '#facc15',
+  },
+};
+
+const ARMOR_PREVIEW_ITEMS: Array<{ slot: ArmorSlot; durability: number; title: string }> = [
+  { slot: 'helmet', durability: 94, title: 'Mũ' },
+  { slot: 'chestplate', durability: 88, title: 'Giáp' },
+  { slot: 'leggings', durability: 91, title: 'Quần' },
+  { slot: 'boots', durability: 96, title: 'Giày' },
+];
+
+function ArmorPieceIcon({ slot, material }: { slot: ArmorSlot; material: ArmorMaterial }) {
+  const p = ARMOR_PALETTES[material];
+  return (
+    <svg
+      viewBox="0 0 16 16"
+      className="h-6 w-6 shrink-0 drop-shadow-[0_1px_2px_rgba(0,0,0,0.85)]"
+      shapeRendering="crispEdges"
+      aria-hidden="true"
+    >
+      {slot === 'helmet' && (
+        <>
+          <path d="M3 4h10v1h1v7h-3V9H5v3H2V5h1V4z" fill={p.outline} />
+          <path d="M4 5h8v1h1v5h-1V8H4v3H3V6h1V5z" fill={p.main} />
+          <path d="M4 5h5v1H4v2H3V6h1V5z" fill={p.light} />
+          <path d="M11 6h2v5h-1V8h-1V6zM3 10h2v1H3v-1z" fill={p.dark} />
+        </>
+      )}
+      {slot === 'chestplate' && (
+        <>
+          <path d="M1 3h5v2h4V3h5v4h-2v6H3V7H1V3z" fill={p.outline} />
+          <path d="M2 4h3v2h6V4h3v2h-2v6H4V6H2V4z" fill={p.main} />
+          <path d="M2 4h3v1H2V4zm2 2h4v1H4V6zm0 1h2v3H4V7z" fill={p.light} />
+          <path d="M12 4h2v2h-2V4zm-2 4h2v4h-2V8zm-6 3h8v1H4v-1z" fill={p.dark} />
+        </>
+      )}
+      {slot === 'leggings' && (
+        <>
+          <path d="M3 2h10v12H9V8H7v6H3V2z" fill={p.outline} />
+          <path d="M4 3h8v10h-2V7H6v6H4V3z" fill={p.main} />
+          <path d="M4 3h5v1H4V3zm0 1h2v7H4V4z" fill={p.light} />
+          <path d="M10 4h2v9h-2V4zm-2 2h2v1H8V6zM4 11h2v2H4v-2z" fill={p.dark} />
+        </>
+      )}
+      {slot === 'boots' && (
+        <>
+          <path d="M2 6h4v4h1v4H1v-4h1V6zm8 0h4v4h1v4H9v-4h1V6z" fill={p.outline} />
+          <path d="M3 7h2v4h1v2H2v-2h1V7zm8 0h2v4h1v2h-4v-2h1V7z" fill={p.main} />
+          <path d="M3 7h1v4H3V7zm8 0h1v4h-1V7z" fill={p.light} />
+          <path d="M2 12h4v1H2v-1zm8 0h4v1h-4v-1z" fill={p.dark} />
+        </>
+      )}
+    </svg>
+  );
+}
+
 export function ModulesView({
   modules,
   onToggleModule,
@@ -44,6 +137,7 @@ export function ModulesView({
   const [category, setCategory] = useState<'all' | ModuleCategory>('all');
   const [query, setQuery] = useState('');
   const [selectedId, setSelectedId] = useState<string | null>(null);
+  const [armorMaterial, setArmorMaterial] = useState<ArmorMaterial>('netherite');
   const [pressedKeys, setPressedKeys] = useState<Record<string, boolean>>({});
   const clickTimesRef = useRef<number[]>([]);
   const [liveCps, setLiveCps] = useState(0);
@@ -141,11 +235,12 @@ export function ModulesView({
       </div>
 
       {/* Live Interactive HUD Canvas Preview */}
-      <section
-        onMouseDown={handlePreviewMouseDown}
-        onContextMenu={(e) => e.preventDefault()}
-        className="relative overflow-hidden rounded-2xl border border-[#253241] bg-[#0a0e13] aspect-[16/7] min-h-[260px] select-none"
-      >
+      <div className="space-y-2.5">
+        <section
+          onMouseDown={handlePreviewMouseDown}
+          onContextMenu={(e) => e.preventDefault()}
+          className="relative overflow-hidden rounded-2xl border border-[#253241] bg-[#0a0e13] min-h-[340px] sm:min-h-[390px] select-none"
+        >
         <SafeImage
           src={ASSETS.heroLandscape}
           alt="Xem trước HUD trong game"
@@ -180,6 +275,14 @@ export function ModulesView({
           {isOn('coords') && (
             <div className="rounded px-2.5 py-1 bg-black/55 backdrop-blur-sm border border-white/10 font-mono text-[11px] text-[#e5efef] tabular-nums">
               X: 124 · Y: 68 · Z: -412
+            </div>
+          )}
+          {isOn('biome_display') && (
+            <div
+              className="rounded px-2.5 py-1 bg-black/55 backdrop-blur-sm border border-white/10 font-mono text-[11px]"
+              style={{ color: getMod('biome_display')?.accentColor }}
+            >
+              Biome: Deep Dark
             </div>
           )}
           {isOn('keystrokes') && (
@@ -281,6 +384,19 @@ export function ModulesView({
               2.94 Blocks
             </div>
           )}
+          {isOn('server_address') && (
+            <div
+              className="rounded px-2.5 py-1 bg-black/55 backdrop-blur-sm border border-white/10 font-mono text-[11px]"
+              style={{ color: getMod('server_address')?.accentColor }}
+            >
+              play.opsidian.vn
+            </div>
+          )}
+          {isOn('playtime') && (
+            <div className="rounded px-2.5 py-1 bg-black/55 backdrop-blur-sm border border-white/10 font-mono text-[11px] text-[#d3e2e4] tabular-nums">
+              01:24:18
+            </div>
+          )}
           {isOn('scoreboard') && (
             <div className="mt-1 rounded-lg bg-black/55 backdrop-blur-sm border border-white/10 px-3 py-2 text-[11px] font-mono text-[#e8f1f0] min-w-[140px]">
               <div className="text-center font-bold text-emerald-400 mb-1">OPSIDIAN PVP</div>
@@ -291,13 +407,23 @@ export function ModulesView({
           )}
         </div>
 
-        {/* Center Custom Crosshair */}
-        {isOn('crosshair') && (
-          <div className="pointer-events-none absolute left-1/2 top-1/2 -translate-x-1/2 -translate-y-1/2">
-            <div className="relative h-5 w-5 flex items-center justify-center">
-              <div className="absolute h-4 w-[2px]" style={{ background: getMod('crosshair')?.accentColor }} />
-              <div className="absolute w-4 h-[2px]" style={{ background: getMod('crosshair')?.accentColor }} />
-            </div>
+        {/* Center Custom Crosshair & Attack Cooldown */}
+        {(isOn('crosshair') || isOn('attack_indicator')) && (
+          <div className="pointer-events-none absolute left-1/2 top-1/2 -translate-x-1/2 -translate-y-1/2 flex flex-col items-center gap-2">
+            {isOn('crosshair') && (
+              <div className="relative h-5 w-5 flex items-center justify-center">
+                <div className="absolute h-4 w-[2px]" style={{ background: getMod('crosshair')?.accentColor }} />
+                <div className="absolute w-4 h-[2px]" style={{ background: getMod('crosshair')?.accentColor }} />
+              </div>
+            )}
+            {isOn('attack_indicator') && (
+              <div className="w-8 h-1 rounded-full bg-black/70 border border-white/15 overflow-hidden">
+                <div
+                  className="h-full w-full"
+                  style={{ background: getMod('attack_indicator')?.accentColor }}
+                />
+              </div>
+            )}
           </div>
         )}
 
@@ -327,20 +453,67 @@ export function ModulesView({
             </div>
           )}
           {isOn('armor') && (
-            <div className="rounded px-2.5 py-1.5 bg-black/55 backdrop-blur-sm border border-white/10 font-mono text-[11px] text-[#e4eef0] flex items-center gap-2.5 tabular-nums">
-              <span>Mũ 94%</span>
-              <span>Giáp 88%</span>
-              <span>Quần 91%</span>
-              <span>Giày 96%</span>
+            <div className="rounded-lg px-2.5 py-2 bg-black/60 backdrop-blur-sm border border-white/12 flex items-center gap-2.5 sm:gap-3">
+              {ARMOR_PREVIEW_ITEMS.map(({ slot, durability, title }) => {
+                const barColor =
+                  durability > 70
+                    ? 'bg-emerald-400'
+                    : durability > 35
+                    ? 'bg-amber-400'
+                    : 'bg-rose-500';
+                return (
+                  <div
+                    key={slot}
+                    title={`${title} ${durability}% (${ARMOR_PALETTES[armorMaterial].label})`}
+                    className="flex flex-col items-center gap-1"
+                  >
+                    <ArmorPieceIcon slot={slot} material={armorMaterial} />
+                    <div className="w-7 h-1 rounded-full bg-black/80 overflow-hidden">
+                      <div className={`h-full ${barColor}`} style={{ width: `${durability}%` }} />
+                    </div>
+                    <span className="font-mono text-[10px] font-semibold text-[#e9f2f2] leading-none tabular-nums">
+                      {durability}%
+                    </span>
+                  </div>
+                );
+              })}
             </div>
           )}
         </div>
+        </section>
 
-        {/* Hint pill-free caption */}
-        <div className="absolute bottom-2.5 left-1/2 -translate-x-1/2 text-[11px] text-white/75 pointer-events-none hidden sm:block">
-          Nhấn phím W/A/S/D hoặc click chuột tại đây để thử Keystrokes &amp; CPS trực tiếp
+        {/* Clean non-overlapping bar below preview: interaction hint + equipped armor tier switcher */}
+        <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2.5 px-1 text-xs">
+          <p className="text-[#82979c]">
+            Nhấn phím <span className="font-mono text-[#d0e0e2]">W/A/S/D</span> hoặc click chuột lên màn hình trên để thử Keystrokes &amp; CPS trực tiếp.
+          </p>
+          <div className="flex items-center gap-1.5 shrink-0">
+            <span className="text-[#788f94] mr-1">Bộ giáp:</span>
+            {(Object.keys(ARMOR_PALETTES) as ArmorMaterial[]).map((mat) => {
+              const active = armorMaterial === mat;
+              return (
+                <button
+                  key={mat}
+                  type="button"
+                  onClick={() => setArmorMaterial(mat)}
+                  title={ARMOR_PALETTES[mat].label}
+                  className={`inline-flex items-center gap-1.5 px-2.5 py-1 rounded-md text-[11px] font-medium border transition-colors ${
+                    active
+                      ? 'border-emerald-500/60 bg-emerald-500/15 text-emerald-300'
+                      : 'border-[#202831] bg-[#0f1317] text-[#9eb2b7] hover:text-white'
+                  }`}
+                >
+                  <span
+                    className="h-2.5 w-2.5 rounded-sm shrink-0 border border-black/40"
+                    style={{ background: ARMOR_PALETTES[mat].swatch }}
+                  />
+                  <span>{ARMOR_PALETTES[mat].label}</span>
+                </button>
+              );
+            })}
+          </div>
         </div>
-      </section>
+      </div>
 
       {/* Quick Presets */}
       <section className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3">

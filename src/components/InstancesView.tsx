@@ -1,8 +1,9 @@
 import { useState } from 'react';
-import { Copy, Download, Pencil, Play, Plus, Search, Trash2, X } from 'lucide-react';
+import { Copy, Download, Eye, EyeOff, Pencil, Play, Plus, Search, Trash2, X } from 'lucide-react';
 import type { MinecraftInstance, ModLoader, NavView } from '../types';
 import {
   COVER_OPTIONS,
+  filterInstancesLatestPerMajor,
   getVersionArtwork,
   getVersionEraTitle,
   LOADER_LABELS,
@@ -13,6 +14,9 @@ interface InstancesViewProps {
   instances: MinecraftInstance[];
   activeInstanceId: string;
   mcVersions: string[];
+  totalMcVersionsCount: number;
+  showOlderVersions: boolean;
+  onToggleShowOlderVersions: (next: boolean) => void;
   includeSnapshots: boolean;
   onToggleSnapshots: (next: boolean) => void;
   onSelectInstance: (id: string) => void;
@@ -29,6 +33,9 @@ export function InstancesView({
   instances,
   activeInstanceId,
   mcVersions,
+  totalMcVersionsCount,
+  showOlderVersions,
+  onToggleShowOlderVersions,
   includeSnapshots,
   onToggleSnapshots,
   onSelectInstance,
@@ -42,15 +49,22 @@ export function InstancesView({
   const [editingId, setEditingId] = useState<string | null>(null);
   const [name, setName] = useState('');
   const [description, setDescription] = useState('');
-  const [mcVersion, setMcVersion] = useState(mcVersions[0] || '1.21.4');
+  const [mcVersion, setMcVersion] = useState(mcVersions[0] || '1.21.11');
   const [loader, setLoader] = useState<ModLoader>('fabric');
   const [ramMb, setRamMb] = useState(4096);
-  const [coverImage, setCoverImage] = useState(getVersionArtwork('1.21.4'));
+  const [coverImage, setCoverImage] = useState(getVersionArtwork('1.21.11'));
   const [formError, setFormError] = useState('');
   const [searchQuery, setSearchQuery] = useState('');
   const [loaderFilter, setLoaderFilter] = useState<'all' | ModLoader>('all');
 
-  const filteredInstances = instances.filter((inst) => {
+  const baseInstances = showOlderVersions
+    ? instances
+    : filterInstancesLatestPerMajor(instances, activeInstanceId);
+
+  const hiddenOlderInstancesCount = Math.max(0, instances.length - baseInstances.length);
+  const hiddenOlderMojangCount = Math.max(0, totalMcVersionsCount - mcVersions.length);
+
+  const filteredInstances = baseInstances.filter((inst) => {
     if (loaderFilter !== 'all' && inst.loader !== loaderFilter) return false;
     const q = searchQuery.trim().toLowerCase();
     if (!q) return true;
@@ -60,6 +74,10 @@ export function InstancesView({
       getVersionEraTitle(inst.mcVersion).toLowerCase().includes(q)
     );
   });
+
+  const modalVersionOptions = mcVersions.includes(mcVersion)
+    ? mcVersions
+    : [mcVersion, ...mcVersions];
 
   const handleVersionChange = (ver: string) => {
     setMcVersion(ver);
@@ -113,14 +131,39 @@ export function InstancesView({
       <div className="flex flex-col sm:flex-row sm:items-end justify-between gap-4">
         <div>
           <h1 className="font-display text-2xl sm:text-3xl font-bold text-[#f0f4f3] tracking-tight">
-            Thư viện phiên bản ({instances.length})
+            Thư viện phiên bản ({baseInstances.length})
           </h1>
           <p className="mt-1 text-sm text-[#8da2a5]">
-            Hỗ trợ hơn {mcVersions.length} phiên bản Java chính thức từ Mojang — tự động gắn ảnh đại diện theo từng bản cập nhật.
+            {showOlderVersions
+              ? `Đang hiện tất cả ${mcVersions.length} phiên bản Java từ Mojang (bao gồm bản vá cũ).`
+              : `Chỉ hiện bản mới nhất của mỗi dòng (${mcVersions.length} dòng phiên bản, vd: 26.4.1, 1.21.11, 1.8.9).`}
           </p>
         </div>
 
         <div className="flex flex-wrap items-center gap-2.5">
+          <button
+            type="button"
+            onClick={() => onToggleShowOlderVersions(!showOlderVersions)}
+            className={`inline-flex items-center gap-2 rounded-lg border px-3 py-2 text-xs font-medium transition-colors whitespace-nowrap ${
+              showOlderVersions
+                ? 'border-emerald-500/50 bg-emerald-500/15 text-emerald-300'
+                : 'border-[#232d39] bg-[#0f1317] text-[#c5d4d6] hover:border-[#364759] hover:text-white'
+            }`}
+          >
+            {showOlderVersions ? (
+              <EyeOff className="h-3.5 w-3.5" />
+            ) : (
+              <Eye className="h-3.5 w-3.5" />
+            )}
+            <span>
+              {showOlderVersions
+                ? 'Ẩn phiên bản cũ'
+                : hiddenOlderMojangCount > 0 || hiddenOlderInstancesCount > 0
+                ? `Hiện phiên bản cũ (+${hiddenOlderMojangCount})`
+                : 'Hiện phiên bản cũ'}
+            </span>
+          </button>
+
           <label className="inline-flex items-center gap-2 rounded-lg border border-[#232d39] bg-[#0f1317] px-3 py-2 text-xs text-[#c5d4d6] cursor-pointer whitespace-nowrap">
             <input
               type="checkbox"
@@ -134,7 +177,7 @@ export function InstancesView({
           <button
             type="button"
             onClick={() => {
-              const first = mcVersions[0] || '1.21.4';
+              const first = mcVersions[0] || '1.21.11';
               setEditingId(null);
               setName('');
               setDescription('');
@@ -349,15 +392,24 @@ export function InstancesView({
 
               <div className="grid grid-cols-2 gap-4">
                 <div>
-                  <label className="block text-xs font-medium text-[#9fb2b5] mb-1.5">
-                    Phiên bản Mojang ({mcVersions.length})
-                  </label>
+                  <div className="flex items-center justify-between gap-2 mb-1.5">
+                    <label className="block text-xs font-medium text-[#9fb2b5]">
+                      Phiên bản Mojang ({modalVersionOptions.length})
+                    </label>
+                    <button
+                      type="button"
+                      onClick={() => onToggleShowOlderVersions(!showOlderVersions)}
+                      className="text-[11px] font-medium text-emerald-400 hover:text-emerald-300 transition-colors whitespace-nowrap"
+                    >
+                      {showOlderVersions ? 'Chỉ bản mới nhất' : 'Hiện bản cũ'}
+                    </button>
+                  </div>
                   <select
                     value={mcVersion}
                     onChange={(e) => handleVersionChange(e.target.value)}
                     className="w-full rounded-lg border border-[#26313d] bg-[#090c10] px-3 py-2.5 text-sm font-mono text-[#f0f4f3] focus:border-emerald-500 focus:outline-none tabular-nums"
                   >
-                    {mcVersions.map((ver) => (
+                    {modalVersionOptions.map((ver) => (
                       <option key={ver} value={ver}>
                         {ver}
                       </option>

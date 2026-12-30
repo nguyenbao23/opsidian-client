@@ -8,7 +8,6 @@ import {
   MonitorDown,
   ShieldCheck,
   Sparkles,
-  Sword,
   UserCircle2,
 } from 'lucide-react';
 import type {
@@ -91,9 +90,11 @@ export function DownloadPage({
       <header className="relative z-10 border-b border-[#1b222c] bg-[#0b0e12]/80 backdrop-blur-md">
         <div className="max-w-6xl mx-auto px-5 h-16 flex items-center justify-between gap-4">
           <div className="flex items-center gap-3">
-            <span className="flex h-9 w-9 items-center justify-center rounded-lg bg-gradient-to-br from-emerald-400 to-violet-500 text-[#06100d]">
-              <Sword className="h-5 w-5 stroke-[2.2]" />
-            </span>
+            <img
+              src={ASSETS.appIcon}
+              alt="Opsidian Client"
+              className="h-9 w-9 rounded-lg object-cover shrink-0 ring-1 ring-white/10"
+            />
             <span className="font-display text-lg font-extrabold tracking-tight">
               Opsidian Client
             </span>
