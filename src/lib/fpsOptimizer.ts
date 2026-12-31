@@ -56,9 +56,19 @@ export interface SingleSlugInstallOutcome {
   usedFallbackVersion?: boolean;
 }
 
+const MOD_DEPENDENCY_MAP: Record<string, ReadonlyArray<{ slug: string; title: string }>> = {
+  fastquit: [{ slug: 'cloth-config', title: 'Cloth Config API' }],
+  moreculling: [
+    { slug: 'cloth-config', title: 'Cloth Config API' },
+    { slug: 'forge-config-api-port', title: 'Forge Config API Port' },
+  ],
+  rrls: [{ slug: 'forge-config-api-port', title: 'Forge Config API Port' }],
+};
+
 /**
  * Shared one-call helper to switch Vanilla -> Fabric and install a Modrinth mod
- * directly via https://api.modrinth.com/v2/project/{slug}/version with same-branch fallback.
+ * strictly matching the exact Minecraft version via https://api.modrinth.com/v2/project/{slug}/version.
+ * Automatically installs required config libraries (cloth-config, forge-config-api-port) when needed.
  */
 export async function installModrinthSlugForInstance(
   instance: MinecraftInstance,
@@ -74,9 +84,31 @@ export async function installModrinthSlugForInstance(
     callbacks.onSwitchLoader(instance.id, 'fabric');
   }
 
-  const resolved = await resolveModrinthModBySlug(slug, instance.mcVersion.trim(), targetLoader);
+  const mcVersion = instance.mcVersion.trim();
+  const resolved = await resolveModrinthModBySlug(slug, mcVersion, targetLoader);
   if (!resolved) {
     return { ok: false, loader: targetLoader, switchedFromVanilla };
+  }
+
+  // Install missing required dependencies first (exact MC version only)
+  const deps = MOD_DEPENDENCY_MAP[slug.toLowerCase()] || [];
+  for (const dep of deps) {
+    const already = instance.mods.some(
+      (m) => (m.slug || m.projectId || '').toLowerCase() === dep.slug
+    );
+    if (!already) {
+      try {
+        const depResolved = await resolveModrinthModBySlug(dep.slug, mcVersion, targetLoader);
+        if (depResolved) {
+          callbacks.onInstallMod(
+            instance.id,
+            buildInstalledFpsMod(dep.slug, dep.title, depResolved.version)
+          );
+        }
+      } catch {
+        // non-blocking
+      }
+    }
   }
 
   callbacks.onInstallMod(instance.id, buildInstalledFpsMod(slug, title, resolved.version));
@@ -189,7 +221,7 @@ export function formatAutoFpsSummary(result: AutoFpsProgress): string {
     parts.push(`khớp nhánh gần nhất cho ${result.fallbackMatched.length} mod`);
   }
   if (result.unavailable.length > 0) {
-    parts.push(`${result.unavailable.length} mod chưa hỗ trợ nhánh này`);
+    parts.push(`bỏ qua ${result.unavailable.length} mod chưa có bản đúng MC ${result.mcVersion}`);
   }
   return `${prefix}Hoàn tất — ${parts.join(', ')}.`;
 }

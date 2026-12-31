@@ -128,16 +128,6 @@ function compareSemver(a: string, b: string): number {
   return 0;
 }
 
-function getMinorBranch(version: string): string {
-  const parts = version.trim().split('.');
-  return parts.length >= 2 ? `${parts[0]}.${parts[1]}` : version.trim();
-}
-
-function parsePatchNumber(version: string): number {
-  const parts = version.trim().split('.');
-  return parts.length >= 3 ? Number.parseInt(parts[2], 10) || 0 : 0;
-}
-
 export async function fetchMojangVersions(
   includeSnapshots = false
 ): Promise<MojangVersionItem[]> {
@@ -359,9 +349,9 @@ export interface ResolvedModResult {
 
 /**
  * Shared direct Modrinth slug resolver (never calls internal /api/...).
- * Calls https://api.modrinth.com/v2/project/{slug}/version filtered by loader,
- * matching exact Minecraft version first and falling back to the closest
- * compatible version in the same major.minor branch (e.g. 1.21.11 -> 1.21.10 / 1.21.4).
+ * Calls https://api.modrinth.com/v2/project/{slug}/version filtered strictly by
+ * loader and exact Minecraft version (e.g. "1.21.11") to prevent Fabric
+ * "Incompatible mods found" crashes caused by mismatched game_versions.
  */
 export async function resolveModrinthModBySlug(
   slug: string,
@@ -369,7 +359,8 @@ export async function resolveModrinthModBySlug(
   loader: string = 'fabric'
 ): Promise<ResolvedModResult | null> {
   const safeSlug = encodeURIComponent(slug.trim());
-  if (!safeSlug) return null;
+  const exactMcVersion = mcVersion.trim();
+  if (!safeSlug || !exactMcVersion) return null;
 
   const targetLoader = !loader || loader === 'vanilla' ? 'fabric' : loader.toLowerCase();
   const supportedLoaders = ['fabric', 'forge', 'neoforge', 'quilt', 'iris', 'optifine'];
@@ -377,6 +368,7 @@ export async function resolveModrinthModBySlug(
   if (supportedLoaders.includes(targetLoader)) {
     url.searchParams.set('loaders', JSON.stringify([targetLoader]));
   }
+  url.searchParams.set('game_versions', JSON.stringify([exactMcVersion]));
 
   const res = await fetch(url.toString(), {
     headers: {
@@ -438,9 +430,9 @@ export async function resolveModrinthModBySlug(
 
   if (mapped.length === 0) return null;
 
-  // Priority 1: Exact Minecraft version match (e.g. "1.21.11")
+  // Strictly match exact Minecraft version only (never install mismatched builds like 1.21.6 on 1.21.11)
   const exactMatches = mapped
-    .filter((v) => v.gameVersions.includes(mcVersion))
+    .filter((v) => v.gameVersions.includes(exactMcVersion))
     .sort((a, b) => {
       const typeDiff = rankType(a.versionType) - rankType(b.versionType);
       if (typeDiff !== 0) return typeDiff;
@@ -450,57 +442,8 @@ export async function resolveModrinthModBySlug(
   if (exactMatches.length > 0) {
     return {
       version: exactMatches[0],
-      matchedMcVersion: mcVersion,
+      matchedMcVersion: exactMcVersion,
       usedFallbackVersion: false,
-    };
-  }
-
-  // Priority 2: Closest compatible version in same major.minor branch (e.g. "1.21")
-  const branch = getMinorBranch(mcVersion);
-  const targetPatch = parsePatchNumber(mcVersion);
-  const branchMatches = mapped
-    .map((v) => {
-      const sameBranchVers = v.gameVersions.filter((gv) => getMinorBranch(gv) === branch);
-      if (sameBranchVers.length === 0) return null;
-      // Pick closest patch (preferring <= targetPatch when tied)
-      sameBranchVers.sort((a, b) => {
-        const pa = parsePatchNumber(a);
-        const pb = parsePatchNumber(b);
-        const da = Math.abs(targetPatch - pa);
-        const db = Math.abs(targetPatch - pb);
-        if (da !== db) return da - db;
-        return pb - pa;
-      });
-      return {
-        version: v,
-        bestMcVersion: sameBranchVers[0],
-        patchDist: Math.abs(targetPatch - parsePatchNumber(sameBranchVers[0])),
-        patchNum: parsePatchNumber(sameBranchVers[0]),
-      };
-    })
-    .filter(
-      (
-        entry
-      ): entry is {
-        version: CatalogVersion;
-        bestMcVersion: string;
-        patchDist: number;
-        patchNum: number;
-      } => entry !== null
-    )
-    .sort((a, b) => {
-      if (a.patchDist !== b.patchDist) return a.patchDist - b.patchDist;
-      if (a.patchNum !== b.patchNum) return b.patchNum - a.patchNum;
-      const typeDiff = rankType(a.version.versionType) - rankType(b.version.versionType);
-      if (typeDiff !== 0) return typeDiff;
-      return (b.version.publishedAt || '').localeCompare(a.version.publishedAt || '');
-    });
-
-  if (branchMatches.length > 0) {
-    return {
-      version: branchMatches[0].version,
-      matchedMcVersion: branchMatches[0].bestMcVersion,
-      usedFallbackVersion: true,
     };
   }
 
