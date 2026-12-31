@@ -17,7 +17,7 @@ import {
   X,
 } from 'lucide-react';
 import type { NavView, PlayerAccount } from '../types';
-import { resolveAccountAvatar } from '../lib/constants';
+import { getAccountTypeLabel, resolveAccountAvatar } from '../lib/constants';
 import { OpsidianLogo } from './OpsidianLogo';
 import { SafeImage } from './SafeImage';
 import { PWAInstallButton } from './PWAInstallButton';
@@ -216,10 +216,14 @@ export function Sidebar({
             <div className="flex items-center gap-1.5 text-xs text-[#7f9499] truncate">
               <span
                 className={
-                  activeAccount.type === 'elyby' ? 'text-violet-400' : 'text-emerald-400'
+                  activeAccount.type === 'microsoft'
+                    ? 'text-sky-400'
+                    : activeAccount.type === 'elyby'
+                    ? 'text-violet-400'
+                    : 'text-emerald-400'
                 }
               >
-                {activeAccount.type === 'elyby' ? 'Ely.by' : 'Crack'}
+                {getAccountTypeLabel(activeAccount.type)}
               </span>
               <span aria-hidden="true">·</span>
               <span className="truncate">{activeInstanceName}</span>

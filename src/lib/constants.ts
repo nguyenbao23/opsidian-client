@@ -16,7 +16,7 @@ import type {
   WalletState,
 } from '../types';
 
-export const APP_VERSION = '1.0.0';
+export const APP_VERSION = '1.1.0';
 export const GITHUB_REPO_URL = 'https://github.com/nguyenbao23/opsidian-client';
 export const GITHUB_RELEASES_URL = 'https://github.com/nguyenbao23/opsidian-client/releases';
 
@@ -167,10 +167,16 @@ export function resolveAccountAvatar(account: Pick<PlayerAccount, 'avatarUrl' | 
   if (account.avatarUrl && account.avatarUrl.trim()) {
     return account.avatarUrl.trim();
   }
-  if (account.type === 'elyby' && account.skinUrl && account.skinUrl.trim()) {
+  if ((account.type === 'elyby' || account.type === 'microsoft') && account.skinUrl && account.skinUrl.trim()) {
     return account.skinUrl.trim();
   }
   return ASSETS.playerAvatar;
+}
+
+export function getAccountTypeLabel(type: PlayerAccount['type']): string {
+  if (type === 'microsoft') return 'Microsoft';
+  if (type === 'elyby') return 'Ely.by';
+  return 'Crack';
 }
 
 export function findNewerPatchInSeries(
@@ -1053,7 +1059,7 @@ export function formatBytes(bytes: number): string {
 export function getResolvedJvmArgs(
   settings: JavaSettings,
   fps?: FpsConfig,
-  accountType?: 'crack' | 'elyby'
+  accountType?: PlayerAccount['type']
 ): string[] {
   const args = new Set<string>();
   const baseArgs =

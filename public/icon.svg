@@ -1,90 +1,78 @@
 <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 512 512" fill="none">
   <defs>
-    <radialGradient id="opsBg" cx="50%" cy="46%" r="62%">
-      <stop offset="0%" stop-color="#1b232e" />
-      <stop offset="68%" stop-color="#11161e" />
-      <stop offset="100%" stop-color="#0b0f14" />
-    </radialGradient>
-    <radialGradient id="opsGlowLeft" cx="30%" cy="34%" r="48%">
-      <stop offset="0%" stop-color="#34d399" stop-opacity="0.48" />
-      <stop offset="100%" stop-color="#34d399" stop-opacity="0" />
-    </radialGradient>
-    <radialGradient id="opsGlowRight" cx="72%" cy="66%" r="48%">
-      <stop offset="0%" stop-color="#a855f7" stop-opacity="0.46" />
-      <stop offset="100%" stop-color="#a855f7" stop-opacity="0" />
-    </radialGradient>
-    <linearGradient id="opsBorder" x1="0" y1="0" x2="512" y2="512" gradientUnits="userSpaceOnUse">
-      <stop offset="0%" stop-color="#34d399" stop-opacity="0.55" />
-      <stop offset="50%" stop-color="#64748b" stop-opacity="0.22" />
-      <stop offset="100%" stop-color="#a855f7" stop-opacity="0.55" />
+    <linearGradient id="shellTop" x1="57" y1="26" x2="455" y2="256" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#34d399" stop-opacity="0.88" />
+      <stop offset="52%" stop-color="#2dd4bf" stop-opacity="0.78" />
+      <stop offset="100%" stop-color="#818cf8" stop-opacity="0.82" />
+    </linearGradient>
+    <linearGradient id="shellLeft" x1="57" y1="141" x2="256" y2="486" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#0d3b38" stop-opacity="0.94" />
+      <stop offset="55%" stop-color="#0b4f4a" stop-opacity="0.92" />
+      <stop offset="100%" stop-color="#134e5e" stop-opacity="0.96" />
+    </linearGradient>
+    <linearGradient id="shellRight" x1="256" y1="141" x2="455" y2="486" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#2e1d54" stop-opacity="0.95" />
+      <stop offset="55%" stop-color="#3b1f6e" stop-opacity="0.93" />
+      <stop offset="100%" stop-color="#1e1538" stop-opacity="0.97" />
     </linearGradient>
 
-    <linearGradient id="innerTop" x1="173" y1="160" x2="339" y2="256" gradientUnits="userSpaceOnUse">
-      <stop offset="0%" stop-color="#6ee7b7" />
+    <linearGradient id="innerTop" x1="149" y1="132" x2="363" y2="256" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#a7f3d0" />
       <stop offset="100%" stop-color="#67e8f9" />
     </linearGradient>
-    <linearGradient id="innerLeft" x1="173" y1="208" x2="256" y2="352" gradientUnits="userSpaceOnUse">
+    <linearGradient id="innerLeft" x1="149" y1="194" x2="256" y2="380" gradientUnits="userSpaceOnUse">
       <stop offset="0%" stop-color="#10b981" />
-      <stop offset="100%" stop-color="#22d3ee" />
+      <stop offset="100%" stop-color="#06b6d4" />
     </linearGradient>
-    <linearGradient id="innerRight" x1="256" y1="208" x2="339" y2="352" gradientUnits="userSpaceOnUse">
+    <linearGradient id="innerRight" x1="256" y1="194" x2="363" y2="380" gradientUnits="userSpaceOnUse">
       <stop offset="0%" stop-color="#8b5cf6" />
-      <stop offset="100%" stop-color="#c084fc" />
+      <stop offset="100%" stop-color="#d946ef" />
     </linearGradient>
 
-    <linearGradient id="outerTop" x1="102" y1="78" x2="410" y2="256" gradientUnits="userSpaceOnUse">
-      <stop offset="0%" stop-color="#6ee7b7" stop-opacity="0.46" />
-      <stop offset="100%" stop-color="#818cf8" stop-opacity="0.32" />
-    </linearGradient>
-    <linearGradient id="outerLeft" x1="102" y1="167" x2="256" y2="434" gradientUnits="userSpaceOnUse">
-      <stop offset="0%" stop-color="#34d399" stop-opacity="0.42" />
-      <stop offset="100%" stop-color="#22d3ee" stop-opacity="0.22" />
-    </linearGradient>
-    <linearGradient id="outerRight" x1="256" y1="167" x2="410" y2="434" gradientUnits="userSpaceOnUse">
-      <stop offset="0%" stop-color="#8b5cf6" stop-opacity="0.38" />
-      <stop offset="100%" stop-color="#c084fc" stop-opacity="0.24" />
-    </linearGradient>
-
-    <linearGradient id="edgeStroke" x1="102" y1="78" x2="410" y2="434" gradientUnits="userSpaceOnUse">
+    <linearGradient id="outerEdge" x1="57" y1="26" x2="455" y2="486" gradientUnits="userSpaceOnUse">
       <stop offset="0%" stop-color="#6ee7b7" />
-      <stop offset="50%" stop-color="#67e8f9" stop-opacity="0.92" />
+      <stop offset="50%" stop-color="#67e8f9" />
       <stop offset="100%" stop-color="#c084fc" />
     </linearGradient>
   </defs>
 
-  <rect width="512" height="512" rx="116" fill="url(#opsBg)" />
-  <rect width="512" height="512" rx="116" fill="url(#opsGlowLeft)" />
-  <rect width="512" height="512" rx="116" fill="url(#opsGlowRight)" />
-  <rect x="6" y="6" width="500" height="500" rx="110" stroke="url(#opsBorder)" stroke-width="12" />
+  <!-- Outer obsidian crystal body (transparent background cutout) -->
+  <polygon points="256,26 455,141 256,256 57,141" fill="url(#shellTop)" />
+  <polygon points="57,141 256,256 256,486 57,371" fill="url(#shellLeft)" />
+  <polygon points="455,141 256,256 256,486 455,371" fill="url(#shellRight)" />
 
-  <!-- Subtle back wireframe lines -->
-  <path d="M256 78V160M102 345L173 304M410 345L339 304" stroke="#67e8f9" stroke-opacity="0.26" stroke-width="6" stroke-linecap="round" />
+  <!-- Subtle internal depth facets -->
+  <path
+    d="M256 26V132M57 371L149 318M455 371L363 318"
+    stroke="#67e8f9"
+    stroke-opacity="0.34"
+    stroke-width="8"
+    stroke-linecap="round"
+  />
 
   <!-- Luminous inner core cube -->
-  <polygon points="256,160 339,208 256,256 173,208" fill="url(#innerTop)" fill-opacity="0.92" />
-  <polygon points="173,208 256,256 256,352 173,304" fill="url(#innerLeft)" fill-opacity="0.92" />
-  <polygon points="339,208 256,256 256,352 339,304" fill="url(#innerRight)" fill-opacity="0.92" />
+  <polygon points="256,132 363,194 256,256 149,194" fill="url(#innerTop)" fill-opacity="0.96" />
+  <polygon points="149,194 256,256 256,380 149,318" fill="url(#innerLeft)" fill-opacity="0.94" />
+  <polygon points="363,194 256,256 256,380 363,318" fill="url(#innerRight)" fill-opacity="0.94" />
 
-  <!-- Translucent obsidian glass shell -->
-  <polygon points="256,78 410,167 256,256 102,167" fill="url(#outerTop)" />
-  <polygon points="102,167 256,256 256,434 102,345" fill="url(#outerLeft)" />
-  <polygon points="410,167 256,256 256,434 410,345" fill="url(#outerRight)" />
-
-  <!-- Outer crystal edges -->
+  <!-- Crisp outer edge highlight -->
   <polygon
-    points="256,78 410,167 410,345 256,434 102,345 102,167"
-    stroke="url(#edgeStroke)"
-    stroke-width="12"
+    points="256,26 455,141 455,371 256,486 57,371 57,141"
+    stroke="url(#outerEdge)"
+    stroke-width="16"
     stroke-linejoin="round"
   />
+
   <!-- Inner specular crease -->
   <path
-    d="M102 167L256 256L410 167M256 256V434"
-    stroke="#e6fff7"
-    stroke-opacity="0.72"
-    stroke-width="9"
+    d="M57 141L256 256L455 141M256 256V486"
+    stroke="#ecfdf5"
+    stroke-opacity="0.82"
+    stroke-width="11"
     stroke-linecap="round"
     stroke-linejoin="round"
   />
-  <circle cx="256" cy="256" r="10" fill="#ecfdf5" fill-opacity="0.9" />
+
+  <!-- Center core spark -->
+  <circle cx="256" cy="256" r="14" fill="#ffffff" fill-opacity="0.95" />
 </svg>

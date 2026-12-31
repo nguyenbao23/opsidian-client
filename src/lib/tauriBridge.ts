@@ -4,7 +4,10 @@ export interface TauriLaunchPayload {
   version: string;
   loader: string;
   username: string;
-  accountType: 'crack' | 'elyby';
+  accountType: 'crack' | 'elyby' | 'microsoft';
+  uuid?: string;
+  accessToken?: string;
+  quickPlayServer?: string;
   ramGb: number;
   javaPath: string;
   gameDir: string;
@@ -121,18 +124,23 @@ export function buildTauriLaunchPayload(
   javaPath: string,
   jvmArgs: string[],
   modules: ClientModule[],
-  gameDir = '.opsidian-client'
+  gameDir = '.opsidian-client',
+  quickPlayServer?: string
 ): TauriLaunchPayload {
   const targetLoader = instance.loader === 'vanilla' ? 'fabric' : instance.loader;
   const normalizedDir =
     !gameDir || gameDir.trim().toLowerCase() === '.minecraft'
       ? '.opsidian-client'
       : gameDir.trim();
+  const cleanQuickPlay = quickPlayServer?.trim() || undefined;
   return {
     version: instance.mcVersion,
     loader: targetLoader,
     username: account.username,
     accountType: account.type,
+    uuid: account.uuid || undefined,
+    accessToken: account.type === 'microsoft' ? account.accessToken : undefined,
+    quickPlayServer: cleanQuickPlay,
     ramGb: Math.max(1, Math.round((instance.ramMb / 1024) * 10) / 10),
     javaPath: javaPath || 'java',
     gameDir: normalizedDir,
@@ -257,4 +265,39 @@ export async function detectJavaInstallations(): Promise<DetectedJavaEntry[]> {
       return null;
     })
     .filter((entry): entry is DetectedJavaEntry => entry !== null);
+}
+
+export interface MsDeviceCodeStart {
+  deviceCode: string;
+  userCode: string;
+  verificationUri: string;
+  interval: number;
+  expiresIn: number;
+}
+
+export interface MsDeviceCodePollResult {
+  status: 'pending' | 'ok' | 'error';
+  username?: string;
+  uuid?: string;
+  accessToken?: string;
+  xuid?: string;
+  message?: string;
+}
+
+export async function startMicrosoftDeviceAuth(
+  clientId: string
+): Promise<MsDeviceCodeStart> {
+  return tauriInvoke<MsDeviceCodeStart>('ms_auth_start', {
+    clientId: clientId.trim(),
+  });
+}
+
+export async function pollMicrosoftDeviceAuth(
+  clientId: string,
+  deviceCode: string
+): Promise<MsDeviceCodePollResult> {
+  return tauriInvoke<MsDeviceCodePollResult>('ms_auth_poll', {
+    clientId: clientId.trim(),
+    deviceCode,
+  });
 }

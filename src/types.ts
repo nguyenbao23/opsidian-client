@@ -15,7 +15,7 @@ export type NavView =
   | 'java'
   | 'export';
 
-export type AccountType = 'crack' | 'elyby';
+export type AccountType = 'crack' | 'elyby' | 'microsoft';
 export type SwordSkin = 'opsidian' | 'netherite' | 'diamond' | 'amethyst';
 export type McUiTheme = 'obsidian_emerald' | 'midnight_violet' | 'crimson_nether' | 'frost_diamond';
 export type ModuleCategory = 'pvp' | 'hud' | 'visual' | 'performance' | 'utility';
@@ -59,6 +59,9 @@ export interface PlayerAccount {
   skinUrl?: string;
   avatarUrl?: string;
   elyVerified?: boolean;
+  msVerified?: boolean;
+  accessToken?: string;
+  xuid?: string;
   createdAt: string;
   lastUsedAt: string;
 }

@@ -42,15 +42,17 @@ jobs:
             bunx tauri init --ci --app-name "opsidian-client" --window-title "Opsidian Client" --frontend-dist "../dist" --dev-url "http://localhost:5173"
           }
 
-          # Replace default Tauri icon with the real Opsidian Client icon
+          # Delete stale default Tauri icons so Windows EXE & taskbar always embed the Opsidian Client cube icon
+          Remove-Item -Recurse -Force "src-tauri/icons" -ErrorAction SilentlyContinue
           bunx tauri icon public/pwa-512x512.png --output src-tauri/icons
 
-          # Configure tauri.conf.json: app identifier, build cmd, icon set, and global Tauri API
+          # Configure tauri.conf.json: app identifier, version 1.1.0, icon set, NSIS shortcut icons, and global Tauri API
           $confPath = "src-tauri/tauri.conf.json"
           $confRaw = Get-Content -Path $confPath -Raw
           $conf = $confRaw | ConvertFrom-Json
           $conf.identifier = "com.opsidian.client"
           $conf.productName = "Opsidian Client"
+          $conf | Add-Member -NotePropertyName "version" -NotePropertyValue "1.1.0" -Force
           if ($null -ne $conf.build) {
             $conf.build.beforeBuildCommand = "bun run build"
           }
@@ -66,6 +68,14 @@ jobs:
               "icons/icon.ico"
             )
             $conf.bundle | Add-Member -NotePropertyName "icon" -NotePropertyValue $iconList -Force
+            $nsisObj = [PSCustomObject]@{
+              installerIcon = "icons/icon.ico"
+              uninstallerIcon = "icons/icon.ico"
+            }
+            $windowsObj = [PSCustomObject]@{
+              nsis = $nsisObj
+            }
+            $conf.bundle | Add-Member -NotePropertyName "windows" -NotePropertyValue $windowsObj -Force
           }
           [System.IO.File]::WriteAllText((Resolve-Path $confPath), ($conf | ConvertTo-Json -Depth 12), $utf8NoBom)
 
@@ -372,11 +382,28 @@ jobs:
               format!("{h1:016x}{h2:016x}")
           }
 
+          fn supports_quick_play(version: &str) -> bool {
+              if version.starts_with("26.") || version.starts_with("25w") {
+                  return true;
+              }
+              let parts: Vec<&str> = version.split('.').collect();
+              if parts.len() >= 2 && parts[0] == "1" {
+                  if let Ok(minor) = parts[1].parse::<u32>() {
+                      return minor >= 20;
+                  }
+              }
+              false
+          }
+
           fn run_launch_blocking(
               app: &AppHandle,
               version: String,
               loader: String,
               username: String,
+              account_type: String,
+              custom_uuid: Option<String>,
+              access_token: Option<String>,
+              quick_play_server: Option<String>,
               ram_gb: f64,
               java_path: String,
               game_dir: Option<String>,
@@ -396,7 +423,7 @@ jobs:
               }
 
               let http = reqwest::blocking::Client::builder()
-                  .user_agent("OpsidianClient/1.0.0")
+                  .user_agent("OpsidianClient/1.1.0")
                   .build()
                   .map_err(|e| format!("Lỗi khởi tạo HTTP client: {e}"))?;
 
@@ -614,7 +641,21 @@ jobs:
               } else {
                   username.trim()
               };
-              let uuid = offline_uuid_hex(clean_user);
+              let is_msa = account_type.eq_ignore_ascii_case("microsoft")
+                  && access_token
+                      .as_deref()
+                      .map(|t| !t.trim().is_empty())
+                      .unwrap_or(false);
+              let uuid = custom_uuid
+                  .map(|u| u.replace('-', ""))
+                  .filter(|u| !u.is_empty())
+                  .unwrap_or_else(|| offline_uuid_hex(clean_user));
+              let token_arg = if is_msa {
+                  access_token.unwrap_or_else(|| "0".to_string())
+              } else {
+                  "0".to_string()
+              };
+              let user_type = if is_msa { "msa" } else { "legacy" };
 
               emit_progress(
                   app,
@@ -627,7 +668,7 @@ jobs:
               cmd.arg(format!("-Xmx{ram_mb}M"))
                   .arg(format!("-Djava.library.path={}", natives_dir.to_string_lossy()))
                   .arg("-Dminecraft.launcher.brand=OpsidianClient")
-                  .arg("-Dminecraft.launcher.version=1.0.0");
+                  .arg("-Dminecraft.launcher.version=1.1.0");
               for arg in jvm_args {
                   let t = arg.trim();
                   if !t.is_empty() && !t.starts_with("-Xmx") && !t.starts_with("-Xms") {
@@ -650,10 +691,22 @@ jobs:
                   .arg("--uuid")
                   .arg(&uuid)
                   .arg("--accessToken")
-                  .arg("0")
+                  .arg(&token_arg)
                   .arg("--userType")
-                  .arg("legacy")
-                  .current_dir(&client_dir);
+                  .arg(user_type);
+
+              if let Some(srv) = quick_play_server.map(|s| s.trim().to_string()).filter(|s| !s.is_empty()) {
+                  if supports_quick_play(&safe_version) {
+                      cmd.arg("--quickPlayMultiplayer").arg(&srv);
+                  } else {
+                      let (host, port) = match srv.rsplit_once(':') {
+                          Some((h, p)) if p.chars().all(|c| c.is_ascii_digit()) => (h, p),
+                          _ => (srv.as_str(), "25565"),
+                      };
+                      cmd.arg("--server").arg(host).arg("--port").arg(port);
+                  }
+              }
+              cmd.current_dir(&client_dir);
 
               cmd.spawn().map_err(|e| {
                   format!(
@@ -670,6 +723,221 @@ jobs:
               Ok(format!("Đang khởi động Minecraft {safe_version} từ .opsidian-client..."))
           }
 
+          #[derive(Debug, Clone, Serialize)]
+          #[serde(rename_all = "camelCase")]
+          struct MsDeviceStartResp {
+              device_code: String,
+              user_code: String,
+              verification_uri: String,
+              interval: u64,
+              expires_in: u64,
+          }
+
+          #[derive(Debug, Clone, Serialize)]
+          #[serde(rename_all = "camelCase")]
+          struct MsPollResp {
+              status: String,
+              username: Option<String>,
+              uuid: Option<String>,
+              access_token: Option<String>,
+              xuid: Option<String>,
+              message: Option<String>,
+          }
+
+          #[tauri::command]
+          async fn ms_auth_start(client_id: String) -> Result<MsDeviceStartResp, String> {
+              tauri::async_runtime::spawn_blocking(move || {
+                  let clean_id = client_id.trim();
+                  if clean_id.is_empty() {
+                      return Err("Thiếu Azure Client ID.".to_string());
+                  }
+                  let http = reqwest::blocking::Client::builder()
+                      .user_agent("OpsidianClient/1.1.0")
+                      .build()
+                      .map_err(|e| e.to_string())?;
+                  let resp: Value = http
+                      .post("https://login.microsoftonline.com/consumers/oauth2/v2.0/devicecode")
+                      .form(&[
+                          ("client_id", clean_id),
+                          ("scope", "XboxLive.signin offline_access"),
+                      ])
+                      .send()
+                      .map_err(|e| format!("Không thể kết nối Microsoft: {e}"))?
+                      .json()
+                      .map_err(|e| format!("Phản hồi Microsoft không hợp lệ: {e}"))?;
+                  if let Some(err_desc) = resp.get("error_description").and_then(|v| v.as_str()) {
+                      return Err(err_desc.to_string());
+                  }
+                  Ok(MsDeviceStartResp {
+                      device_code: resp.get("device_code").and_then(|v| v.as_str()).unwrap_or_default().to_string(),
+                      user_code: resp.get("user_code").and_then(|v| v.as_str()).unwrap_or_default().to_string(),
+                      verification_uri: resp
+                          .get("verification_uri")
+                          .and_then(|v| v.as_str())
+                          .unwrap_or("https://www.microsoft.com/link")
+                          .to_string(),
+                      interval: resp.get("interval").and_then(|v| v.as_u64()).unwrap_or(5),
+                      expires_in: resp.get("expires_in").and_then(|v| v.as_u64()).unwrap_or(600),
+                  })
+              })
+              .await
+              .map_err(|e| e.to_string())?
+          }
+
+          #[tauri::command]
+          async fn ms_auth_poll(client_id: String, device_code: String) -> Result<MsPollResp, String> {
+              tauri::async_runtime::spawn_blocking(move || {
+                  let http = reqwest::blocking::Client::builder()
+                      .user_agent("OpsidianClient/1.1.0")
+                      .build()
+                      .map_err(|e| e.to_string())?;
+                  let token_json: Value = http
+                      .post("https://login.microsoftonline.com/consumers/oauth2/v2.0/token")
+                      .form(&[
+                          ("grant_type", "urn:ietf:params:oauth:grant-type:device_code"),
+                          ("client_id", client_id.trim()),
+                          ("device_code", device_code.trim()),
+                      ])
+                      .send()
+                      .map_err(|e| format!("Lỗi kiểm tra token Microsoft: {e}"))?
+                      .json()
+                      .map_err(|e| format!("Phản hồi token không hợp lệ: {e}"))?;
+
+                  if let Some(err) = token_json.get("error").and_then(|v| v.as_str()) {
+                      if err == "authorization_pending" || err == "slow_down" {
+                          return Ok(MsPollResp {
+                              status: "pending".to_string(),
+                              username: None,
+                              uuid: None,
+                              access_token: None,
+                              xuid: None,
+                              message: None,
+                          });
+                      }
+                      let desc = token_json
+                          .get("error_description")
+                          .and_then(|v| v.as_str())
+                          .unwrap_or(err);
+                      return Ok(MsPollResp {
+                          status: "error".to_string(),
+                          username: None,
+                          uuid: None,
+                          access_token: None,
+                          xuid: None,
+                          message: Some(desc.to_string()),
+                      });
+                  }
+
+                  let ms_token = token_json
+                      .get("access_token")
+                      .and_then(|v| v.as_str())
+                      .ok_or_else(|| "Thiếu access_token từ Microsoft.".to_string())?;
+
+                  // Xbox Live Auth
+                  let xbl_body = serde_json::json!({
+                      "Properties": {
+                          "AuthMethod": "RPS",
+                          "SiteName": "user.auth.xboxlive.com",
+                          "RpsTicket": format!("d={ms_token}")
+                      },
+                      "RelyingParty": "http://auth.xboxlive.com",
+                      "TokenType": "JWT"
+                  });
+                  let xbl: Value = http
+                      .post("https://user.auth.xboxlive.com/user/authenticate")
+                      .json(&xbl_body)
+                      .send()
+                      .map_err(|e| format!("Lỗi xác thực Xbox Live: {e}"))?
+                      .json()
+                      .map_err(|e| format!("Phản hồi Xbox Live không hợp lệ: {e}"))?;
+                  let xbl_token = xbl
+                      .get("Token")
+                      .and_then(|v| v.as_str())
+                      .ok_or_else(|| "Không lấy được Xbox Live Token.".to_string())?;
+                  let uhs = xbl
+                      .get("DisplayClaims")
+                      .and_then(|d| d.get("xui"))
+                      .and_then(|x| x.as_array())
+                      .and_then(|a| a.first())
+                      .and_then(|o| o.get("uhs"))
+                      .and_then(|u| u.as_str())
+                      .ok_or_else(|| "Không lấy được Xbox uhs.".to_string())?;
+
+                  // XSTS Auth
+                  let xsts_body = serde_json::json!({
+                      "Properties": {
+                          "SandboxId": "RETAIL",
+                          "UserTokens": [xbl_token]
+                      },
+                      "RelyingParty": "rp://api.minecraftservices.com/",
+                      "TokenType": "JWT"
+                  });
+                  let xsts: Value = http
+                      .post("https://xsts.auth.xboxlive.com/xsts/authorize")
+                      .json(&xsts_body)
+                      .send()
+                      .map_err(|e| format!("Lỗi xác thực XSTS: {e}"))?
+                      .json()
+                      .map_err(|e| format!("Phản hồi XSTS không hợp lệ: {e}"))?;
+                  let xsts_token = xsts
+                      .get("Token")
+                      .and_then(|v| v.as_str())
+                      .ok_or_else(|| "Tài khoản Microsoft chưa có hồ sơ Xbox hoặc bị giới hạn.".to_string())?;
+                  let xuid = xsts
+                      .get("DisplayClaims")
+                      .and_then(|d| d.get("xui"))
+                      .and_then(|x| x.as_array())
+                      .and_then(|a| a.first())
+                      .and_then(|o| o.get("xid"))
+                      .and_then(|u| u.as_str())
+                      .map(|s| s.to_string());
+
+                  // Minecraft Services Auth
+                  let mc_auth_body = serde_json::json!({
+                      "identityToken": format!("XBL3.0 x={uhs};{xsts_token}")
+                  });
+                  let mc_auth: Value = http
+                      .post("https://api.minecraftservices.com/authentication/login_with_xbox")
+                      .json(&mc_auth_body)
+                      .send()
+                      .map_err(|e| format!("Lỗi đăng nhập Minecraft Services: {e}"))?
+                      .json()
+                      .map_err(|e| format!("Phản hồi Minecraft Services không hợp lệ: {e}"))?;
+                  let mc_token = mc_auth
+                      .get("access_token")
+                      .and_then(|v| v.as_str())
+                      .ok_or_else(|| "Tài khoản chưa sở hữu Minecraft Java Edition.".to_string())?;
+
+                  // Fetch Minecraft Profile
+                  let prof: Value = http
+                      .get("https://api.minecraftservices.com/minecraft/profile")
+                      .bearer_auth(mc_token)
+                      .send()
+                      .map_err(|e| format!("Lỗi lấy hồ sơ Minecraft: {e}"))?
+                      .json()
+                      .map_err(|e| format!("Phản hồi hồ sơ Minecraft không hợp lệ: {e}"))?;
+                  let name = prof
+                      .get("name")
+                      .and_then(|v| v.as_str())
+                      .ok_or_else(|| "Tài khoản chưa tạo nhân vật Minecraft Java.".to_string())?;
+                  let id = prof
+                      .get("id")
+                      .and_then(|v| v.as_str())
+                      .ok_or_else(|| "Không tìm thấy UUID Minecraft.".to_string())?;
+
+                  Ok(MsPollResp {
+                      status: "ok".to_string(),
+                      username: Some(name.to_string()),
+                      uuid: Some(id.to_string()),
+                      access_token: Some(mc_token.to_string()),
+                      xuid,
+                      message: None,
+                  })
+              })
+              .await
+              .map_err(|e| e.to_string())?
+          }
+
           #[allow(clippy::too_many_arguments)]
           #[tauri::command]
           async fn launch_minecraft(
@@ -678,6 +946,9 @@ jobs:
               loader: String,
               username: String,
               account_type: Option<String>,
+              uuid: Option<String>,
+              access_token: Option<String>,
+              quick_play_server: Option<String>,
               ram_gb: Option<f64>,
               java_path: Option<String>,
               game_dir: Option<String>,
@@ -685,7 +956,7 @@ jobs:
               mods: Option<Vec<ModEntry>>,
               active_modules: Option<Vec<String>>,
           ) -> Result<String, String> {
-              let _ = (account_type, active_modules);
+              let _ = active_modules;
               let app_clone = app.clone();
               tauri::async_runtime::spawn_blocking(move || {
                   run_launch_blocking(
@@ -693,6 +964,10 @@ jobs:
                       version,
                       loader,
                       username,
+                      account_type.unwrap_or_else(|| "crack".to_string()),
+                      uuid,
+                      access_token,
+                      quick_play_server,
                       ram_gb.unwrap_or(4.0),
                       java_path.unwrap_or_else(|| "java".to_string()),
                       game_dir,
@@ -712,6 +987,8 @@ jobs:
                       open_client_dir,
                       open_minecraft_dir,
                       open_url,
+                      ms_auth_start,
+                      ms_auth_poll,
                       launch_minecraft
                   ])
                   .run(tauri::generate_context!())
@@ -727,8 +1004,8 @@ jobs:
       - name: Upload EXE to GitHub Releases
         uses: softprops/action-gh-release@v2
         with:
-          tag_name: ${{ startsWith(github.ref, 'refs/tags/') && github.ref_name || 'v1.0.0' }}
-          name: Opsidian Client ${{ startsWith(github.ref, 'refs/tags/') && github.ref_name || 'v1.0.0' }}
+          tag_name: ${{ startsWith(github.ref, 'refs/tags/') && github.ref_name || 'v1.1.0' }}
+          name: Opsidian Client ${{ startsWith(github.ref, 'refs/tags/') && github.ref_name || 'v1.1.0' }}
           files: |
             src-tauri/target/release/opsidian-client.exe
             src-tauri/target/release/bundle/nsis/*.exe

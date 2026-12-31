@@ -344,7 +344,7 @@ export default function App() {
     }
   };
 
-  const handleLaunchInstance = async (target: MinecraftInstance) => {
+  const handleLaunchInstance = async (target: MinecraftInstance, quickPlayServer?: string) => {
     setActiveInstanceId(target.id);
     const loaderKey = target.loader === 'vanilla' ? 'fabric' : target.loader;
     const loaderLabel = LOADER_LABELS[loaderKey];
@@ -392,7 +392,8 @@ export default function App() {
         javaSettings.javaPath,
         resolvedJvmArgs,
         modules,
-        javaSettings.gameDir || '.opsidian-client'
+        javaSettings.gameDir || '.opsidian-client',
+        quickPlayServer
       );
 
       // Show progressive 4-step feedback into .opsidian-client while Rust executes
@@ -937,6 +938,7 @@ export default function App() {
               javaSettings={javaSettings}
               fpsConfig={fpsConfig}
               activeAccount={activeAccount}
+              servers={servers}
               lang={lang}
               readNewsIds={readNewsIds}
               onMarkNewsRead={handleMarkNewsRead}

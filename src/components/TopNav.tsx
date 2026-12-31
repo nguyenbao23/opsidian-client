@@ -23,7 +23,7 @@ import {
   VolumeX,
 } from 'lucide-react';
 import type { NavView, PlayerAccount } from '../types';
-import { resolveAccountAvatar } from '../lib/constants';
+import { getAccountTypeLabel, resolveAccountAvatar } from '../lib/constants';
 import { LANGUAGES, TRANSLATIONS, type LanguageCode } from '../lib/i18n';
 import { OpsidianLogo } from './OpsidianLogo';
 import { SafeImage } from './SafeImage';
@@ -294,7 +294,7 @@ export function TopNav({
             type="button"
             onClick={() => onSelectView('accounts')}
             className="inline-flex items-center gap-2 rounded-lg border border-[#1f2935] bg-[#0f141a] hover:border-[#324354] pl-1.5 pr-2.5 py-1 transition-colors shrink-0"
-            title={`${activeAccount.username} (${activeAccount.type === 'elyby' ? 'Ely.by' : 'Crack'})`}
+            title={`${activeAccount.username} (${getAccountTypeLabel(activeAccount.type)})`}
           >
             <SafeImage
               src={resolveAccountAvatar(activeAccount)}

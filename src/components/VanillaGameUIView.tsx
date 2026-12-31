@@ -27,7 +27,7 @@ import type {
   SavedServer,
   WalletState,
 } from '../types';
-import { ASSETS, MC_UI_THEMES, resolveAccountAvatar, STORE_ITEMS } from '../lib/constants';
+import { ASSETS, getAccountTypeLabel, MC_UI_THEMES, resolveAccountAvatar, STORE_ITEMS } from '../lib/constants';
 import { LANGUAGES, TRANSLATIONS, type LanguageCode } from '../lib/i18n';
 import { SafeImage } from './SafeImage';
 import { StoreItemArt } from './StoreItemArt';
@@ -172,7 +172,7 @@ export function VanillaGameUIView({
             />
             <span>{activeAccount.username}</span>
             <span style={{ color: theme.accent }}>
-              {activeAccount.type === 'elyby' ? 'Ely.by' : 'Crack'}
+              {getAccountTypeLabel(activeAccount.type)}
             </span>
           </div>
 

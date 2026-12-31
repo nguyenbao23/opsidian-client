@@ -9,6 +9,7 @@ import {
   ExternalLink,
   Gamepad2,
   Gauge,
+  Globe,
   Loader2,
   Play,
   Plus,
@@ -29,9 +30,11 @@ import type {
   NavView,
   NewsItem,
   PlayerAccount,
+  SavedServer,
 } from '../types';
 import {
   formatBytes,
+  getAccountTypeLabel,
   getVersionEraTitle,
   LOADER_LABELS,
   NEWS_ITEMS,
@@ -57,6 +60,7 @@ interface HomeViewProps {
   javaSettings: JavaSettings;
   fpsConfig: FpsConfig;
   activeAccount: PlayerAccount;
+  servers: SavedServer[];
   lang: LanguageCode;
   readNewsIds: string[];
   onMarkNewsRead: (id: string) => void;
@@ -73,7 +77,7 @@ interface HomeViewProps {
   newerPatchVersion?: string | null;
   onOpenUpdater: () => void;
   launchState: LaunchState;
-  onLaunchInstance: (instance: MinecraftInstance) => void;
+  onLaunchInstance: (instance: MinecraftInstance, quickPlayServer?: string) => void;
   onOpenMinecraftDir: () => void;
   onOpenManualJava: () => void;
   onDismissLaunchState: () => void;
@@ -85,6 +89,7 @@ export function HomeView({
   javaSettings,
   fpsConfig,
   activeAccount,
+  servers,
   lang,
   readNewsIds,
   onMarkNewsRead,
@@ -107,6 +112,13 @@ export function HomeView({
   onDismissLaunchState,
 }: HomeViewProps) {
   const t = TRANSLATIONS[lang];
+  const [quickPlayServer, setQuickPlayServer] = useState<string>(() => {
+    try {
+      return localStorage.getItem('opsidian_quick_play_server_v1') || '';
+    } catch {
+      return '';
+    }
+  });
   const [selectedNews, setSelectedNews] = useState<NewsItem | null>(null);
   const [installingPackId, setInstallingPackId] = useState<string | null>(null);
   const [installedPackIds, setInstalledPackIds] = useState<string[]>([]);
@@ -341,7 +353,7 @@ export function HomeView({
               <span>{LOADER_LABELS[activeInstance.loader]}</span>
               <span aria-hidden="true">·</span>
               <span>
-                {activeAccount.username} ({activeAccount.type === 'elyby' ? 'Ely.by' : 'Crack'})
+                {activeAccount.username} ({getAccountTypeLabel(activeAccount.type)})
               </span>
             </div>
 
@@ -352,6 +364,37 @@ export function HomeView({
             <p className="text-sm sm:text-base text-[#cbd8da] max-w-xl leading-relaxed">
               {t.heroTagline}
             </p>
+
+            {/* Lunar Client-inspired Quick Play Server Selector */}
+            {servers.length > 0 && (
+              <div className="inline-flex items-center gap-2 rounded-lg border border-[#2a3846] bg-[#0b1016]/85 backdrop-blur-sm px-2.5 py-1.5 text-xs text-[#cfe0e2] max-w-full">
+                <Globe className="h-3.5 w-3.5 text-emerald-400 shrink-0" />
+                <span className="text-[#8ba2a8] whitespace-nowrap">Quick Play:</span>
+                <select
+                  aria-label="Chọn máy chủ tự động vào khi nhấn PLAY"
+                  value={quickPlayServer}
+                  onChange={(e) => {
+                    const next = e.target.value;
+                    setQuickPlayServer(next);
+                    try {
+                      localStorage.setItem('opsidian_quick_play_server_v1', next);
+                    } catch {
+                      // ignore
+                    }
+                  }}
+                  className="bg-transparent text-xs font-medium text-white focus:outline-none max-w-[200px] sm:max-w-[240px] cursor-pointer"
+                >
+                  <option value="" className="bg-[#0e141a] text-[#dce7e8]">
+                    Mở sảnh chính (Không tự vào)
+                  </option>
+                  {servers.map((srv) => (
+                    <option key={srv.id} value={srv.address} className="bg-[#0e141a] text-white">
+                      {srv.name} ({srv.address})
+                    </option>
+                  ))}
+                </select>
+              </div>
+            )}
           </div>
 
           <div className="flex flex-wrap items-center gap-2.5 shrink-0">
@@ -407,7 +450,7 @@ export function HomeView({
 
             <button
               type="button"
-              onClick={() => onLaunchInstance(activeInstance)}
+              onClick={() => onLaunchInstance(activeInstance, quickPlayServer || undefined)}
               disabled={launchState.active}
               className="ops-cta-sheen inline-flex items-center gap-2 px-7 py-2.5 rounded-lg bg-gradient-to-r from-emerald-500 to-emerald-400 hover:from-emerald-400 hover:to-teal-300 disabled:opacity-75 text-sm font-extrabold tracking-wide text-[#061510] transition-all whitespace-nowrap shrink-0"
             >
