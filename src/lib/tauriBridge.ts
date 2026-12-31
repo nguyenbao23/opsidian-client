@@ -1,0 +1,260 @@
+import type { ClientModule, InstalledMod, MinecraftInstance, PlayerAccount } from '../types';
+
+export interface TauriLaunchPayload {
+  version: string;
+  loader: string;
+  username: string;
+  accountType: 'crack' | 'elyby';
+  ramGb: number;
+  javaPath: string;
+  gameDir: string;
+  jvmArgs: string[];
+  mods: Array<{
+    slug: string;
+    title: string;
+    fileName: string;
+    downloadUrl: string;
+    versionNumber: string;
+    enabled: boolean;
+  }>;
+  activeModules: string[];
+}
+
+export interface DetectedJavaEntry {
+  path: string;
+  version: string;
+  vendor?: string;
+}
+
+export type LaunchStageKey = 'manifest' | 'assets' | 'loader' | 'java' | 'done' | 'error';
+
+export interface LaunchState {
+  active: boolean;
+  stage: LaunchStageKey;
+  progress: number;
+  message: string;
+  error?: string;
+  instanceName?: string;
+  loaderLabel?: string;
+}
+
+interface TauriGlobal {
+  core?: {
+    invoke?: <T = unknown>(cmd: string, args?: Record<string, unknown>) => Promise<T>;
+  };
+  invoke?: <T = unknown>(cmd: string, args?: Record<string, unknown>) => Promise<T>;
+  event?: {
+    listen?: <T = unknown>(
+      event: string,
+      handler: (event: { payload: T }) => void
+    ) => Promise<() => void>;
+  };
+  shell?: {
+    open?: (url: string) => Promise<void>;
+  };
+  opener?: {
+    openUrl?: (url: string) => Promise<void>;
+  };
+}
+
+interface TauriWindow extends Window {
+  __TAURI__?: TauriGlobal;
+  __TAURI_INTERNALS__?: {
+    invoke?: <T = unknown>(cmd: string, args?: Record<string, unknown>) => Promise<T>;
+  };
+}
+
+function getInvokeFn(): ((cmd: string, args?: Record<string, unknown>) => Promise<unknown>) | null {
+  if (typeof window === 'undefined') return null;
+  const win = window as TauriWindow;
+  if (typeof win.__TAURI_INTERNALS__?.invoke === 'function') {
+    return win.__TAURI_INTERNALS__.invoke.bind(win.__TAURI_INTERNALS__);
+  }
+  if (typeof win.__TAURI__?.core?.invoke === 'function') {
+    return win.__TAURI__.core.invoke.bind(win.__TAURI__.core);
+  }
+  if (typeof win.__TAURI__?.invoke === 'function') {
+    return win.__TAURI__.invoke.bind(win.__TAURI__);
+  }
+  return null;
+}
+
+export function isTauriRuntime(): boolean {
+  if (typeof window === 'undefined') return false;
+  const win = window as TauriWindow;
+  return Boolean(win.__TAURI__ || win.__TAURI_INTERNALS__);
+}
+
+export async function tauriInvoke<T = unknown>(
+  cmd: string,
+  args?: Record<string, unknown>
+): Promise<T> {
+  const invoke = getInvokeFn();
+  if (!invoke) {
+    throw new Error('Ứng dụng hiện đang chạy trên trình duyệt web, chưa có kết nối Tauri (.exe).');
+  }
+  return (await invoke(cmd, args)) as T;
+}
+
+export async function subscribeLaunchProgress(
+  onProgress: (data: { stage?: string; progress?: number; message?: string }) => void
+): Promise<() => void> {
+  if (typeof window === 'undefined') return () => undefined;
+  const win = window as TauriWindow;
+  const listen = win.__TAURI__?.event?.listen;
+  if (typeof listen !== 'function') return () => undefined;
+  try {
+    return await listen<{ stage?: string; progress?: number; message?: string }>(
+      'launch-progress',
+      (evt) => {
+        if (evt?.payload) onProgress(evt.payload);
+      }
+    );
+  } catch {
+    return () => undefined;
+  }
+}
+
+export function buildTauriLaunchPayload(
+  instance: MinecraftInstance,
+  account: PlayerAccount,
+  javaPath: string,
+  jvmArgs: string[],
+  modules: ClientModule[],
+  gameDir = '.opsidian-client'
+): TauriLaunchPayload {
+  const targetLoader = instance.loader === 'vanilla' ? 'fabric' : instance.loader;
+  const normalizedDir =
+    !gameDir || gameDir.trim().toLowerCase() === '.minecraft'
+      ? '.opsidian-client'
+      : gameDir.trim();
+  return {
+    version: instance.mcVersion,
+    loader: targetLoader,
+    username: account.username,
+    accountType: account.type,
+    ramGb: Math.max(1, Math.round((instance.ramMb / 1024) * 10) / 10),
+    javaPath: javaPath || 'java',
+    gameDir: normalizedDir,
+    jvmArgs,
+    mods: instance.mods
+      .filter((m: InstalledMod) => m.enabled && Boolean(m.downloadUrl))
+      .map((m) => ({
+        slug: m.slug,
+        title: m.title,
+        fileName: m.fileName,
+        downloadUrl: m.downloadUrl,
+        versionNumber: m.versionNumber,
+        enabled: m.enabled,
+      })),
+    activeModules: modules.filter((m) => m.enabled).map((m) => m.id),
+  };
+}
+
+export async function launchMinecraftViaTauri(
+  payload: TauriLaunchPayload
+): Promise<unknown> {
+  return tauriInvoke('launch_minecraft', payload as unknown as Record<string, unknown>);
+}
+
+export async function openClientDir(dir = '.opsidian-client'): Promise<void> {
+  const target = !dir || dir.trim().toLowerCase() === '.minecraft' ? '.opsidian-client' : dir.trim();
+  try {
+    await tauriInvoke('open_client_dir', { dir: target, gameDir: target });
+  } catch (err) {
+    // Fallback for Rust backends exposing open_minecraft_dir with custom directory param
+    if (!isTauriRuntime()) throw err;
+    await tauriInvoke('open_minecraft_dir', { dir: target, gameDir: target });
+  }
+}
+
+export const openMinecraftDir = openClientDir;
+
+export async function openExternalUrl(url: string): Promise<void> {
+  if (typeof window === 'undefined') return;
+  const win = window as TauriWindow;
+
+  if (isTauriRuntime()) {
+    // Tauri v2 opener plugin global
+    if (typeof win.__TAURI__?.opener?.openUrl === 'function') {
+      try {
+        await win.__TAURI__.opener.openUrl(url);
+        return;
+      } catch {
+        // fall through to other strategies
+      }
+    }
+
+    // Tauri v1 / v2 shell plugin global
+    if (typeof win.__TAURI__?.shell?.open === 'function') {
+      try {
+        await win.__TAURI__.shell.open(url);
+        return;
+      } catch {
+        // fall through to invoke commands
+      }
+    }
+
+    // Direct invoke fallbacks for Tauri plugins / custom commands
+    const invoke = getInvokeFn();
+    if (invoke) {
+      const candidates: Array<{ cmd: string; args: Record<string, unknown> }> = [
+        { cmd: 'plugin:opener|open_url', args: { url } },
+        { cmd: 'plugin:shell|open', args: { path: url } },
+        { cmd: 'open_url', args: { url } },
+      ];
+      for (const candidate of candidates) {
+        try {
+          await invoke(candidate.cmd, candidate.args);
+          return;
+        } catch {
+          // try next candidate
+        }
+      }
+    }
+  }
+
+  // Standard web browser / final fallback
+  const opened = window.open(url, '_blank', 'noopener,noreferrer');
+  if (!opened) {
+    const anchor = document.createElement('a');
+    anchor.href = url;
+    anchor.target = '_blank';
+    anchor.rel = 'noopener noreferrer';
+    document.body.appendChild(anchor);
+    anchor.click();
+    anchor.remove();
+  }
+}
+
+export async function detectJavaInstallations(): Promise<DetectedJavaEntry[]> {
+  const raw = await tauriInvoke<unknown>('detect_java');
+  if (!Array.isArray(raw)) return [];
+  return raw
+    .map((item): DetectedJavaEntry | null => {
+      if (typeof item === 'string') {
+        const match = item.match(/(?:jdk|jre|java)[-_/\s]?(\d{1,2})/i);
+        return {
+          path: item,
+          version: match ? match[1] : 'unknown',
+          vendor: /adoptium|temurin/i.test(item)
+            ? 'Eclipse Adoptium'
+            : /java/i.test(item)
+            ? 'Oracle / OpenJDK'
+            : undefined,
+        };
+      }
+      if (item && typeof item === 'object') {
+        const rec = item as Record<string, unknown>;
+        const path = typeof rec.path === 'string' ? rec.path : '';
+        if (!path) return null;
+        return {
+          path,
+          version: String(rec.version || 'unknown'),
+          vendor: typeof rec.vendor === 'string' ? rec.vendor : undefined,
+        };
+      }
+      return null;
+    })
+    .filter((entry): entry is DetectedJavaEntry => entry !== null);
+}

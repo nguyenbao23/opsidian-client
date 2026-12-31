@@ -1,0 +1,195 @@
+import type { CatalogVersion, InstalledMod, MinecraftInstance, ModLoader } from '../types';
+import { resolveModrinthModBySlug } from './api';
+import { FPS_OPTIMIZATION_MODS, LOADER_LABELS } from './constants';
+
+export interface AutoFpsProgress {
+  phase: 'switching_loader' | 'scanning' | 'done';
+  mcVersion: string;
+  targetLoader: Exclude<ModLoader, 'vanilla'>;
+  switchedFromVanilla: boolean;
+  current: number;
+  total: number;
+  currentModTitle?: string;
+  added: string[];
+  skippedExisting: string[];
+  unavailable: string[];
+  fallbackMatched: string[];
+}
+
+export interface AutoFpsCallbacks {
+  onSwitchLoader: (instanceId: string, nextLoader: Exclude<ModLoader, 'vanilla'>) => void;
+  onInstallMod: (instanceId: string, mod: InstalledMod) => void;
+  onProgress?: (progress: AutoFpsProgress) => void;
+}
+
+export function buildInstalledFpsMod(
+  slug: string,
+  title: string,
+  best: CatalogVersion
+): InstalledMod {
+  return {
+    id: `modrinth:${slug}:${best.id}`,
+    projectId: slug,
+    slug,
+    title,
+    author: 'Modrinth',
+    source: 'modrinth',
+    projectType: 'mod',
+    versionId: best.id,
+    versionNumber: best.versionNumber,
+    fileName: best.fileName,
+    downloadUrl: best.downloadUrl,
+    fileSize: best.fileSize,
+    sha1: best.sha1,
+    sha512: best.sha512,
+    websiteUrl: `https://modrinth.com/mod/${slug}`,
+    enabled: true,
+    installedAt: new Date().toISOString(),
+  };
+}
+
+export interface SingleSlugInstallOutcome {
+  ok: boolean;
+  loader: Exclude<ModLoader, 'vanilla'>;
+  switchedFromVanilla: boolean;
+  matchedMcVersion?: string;
+  usedFallbackVersion?: boolean;
+}
+
+/**
+ * Shared one-call helper to switch Vanilla -> Fabric and install a Modrinth mod
+ * directly via https://api.modrinth.com/v2/project/{slug}/version with same-branch fallback.
+ */
+export async function installModrinthSlugForInstance(
+  instance: MinecraftInstance,
+  slug: string,
+  title: string,
+  callbacks: Pick<AutoFpsCallbacks, 'onSwitchLoader' | 'onInstallMod'>
+): Promise<SingleSlugInstallOutcome> {
+  const switchedFromVanilla = instance.loader === 'vanilla';
+  const targetLoader: Exclude<ModLoader, 'vanilla'> =
+    instance.loader === 'vanilla' ? 'fabric' : instance.loader;
+
+  if (switchedFromVanilla) {
+    callbacks.onSwitchLoader(instance.id, 'fabric');
+  }
+
+  const resolved = await resolveModrinthModBySlug(slug, instance.mcVersion.trim(), targetLoader);
+  if (!resolved) {
+    return { ok: false, loader: targetLoader, switchedFromVanilla };
+  }
+
+  callbacks.onInstallMod(instance.id, buildInstalledFpsMod(slug, title, resolved.version));
+  return {
+    ok: true,
+    loader: targetLoader,
+    switchedFromVanilla,
+    matchedMcVersion: resolved.matchedMcVersion,
+    usedFallbackVersion: resolved.usedFallbackVersion,
+  };
+}
+
+export async function installModPackBySlugs(
+  instance: MinecraftInstance,
+  slugs: ReadonlyArray<{ slug: string; title: string }>,
+  callbacks: AutoFpsCallbacks
+): Promise<AutoFpsProgress> {
+  const mcVersion = instance.mcVersion.trim();
+  const switchedFromVanilla = instance.loader === 'vanilla';
+  const targetLoader: Exclude<ModLoader, 'vanilla'> =
+    instance.loader === 'vanilla' ? 'fabric' : instance.loader;
+
+  const progress: AutoFpsProgress = {
+    phase: switchedFromVanilla ? 'switching_loader' : 'scanning',
+    mcVersion,
+    targetLoader,
+    switchedFromVanilla,
+    current: 0,
+    total: slugs.length,
+    added: [],
+    skippedExisting: [],
+    unavailable: [],
+    fallbackMatched: [],
+  };
+
+  if (switchedFromVanilla) {
+    callbacks.onSwitchLoader(instance.id, 'fabric');
+    callbacks.onProgress?.({ ...progress });
+  }
+
+  progress.phase = 'scanning';
+  const installedSlugs = new Set(
+    instance.mods.map((m) => (m.slug || m.projectId || '').toLowerCase())
+  );
+
+  for (let i = 0; i < slugs.length; i++) {
+    const mod = slugs[i];
+    progress.current = i + 1;
+    progress.currentModTitle = mod.title;
+    callbacks.onProgress?.({
+      ...progress,
+      added: [...progress.added],
+      skippedExisting: [...progress.skippedExisting],
+      unavailable: [...progress.unavailable],
+      fallbackMatched: [...progress.fallbackMatched],
+    });
+
+    if (installedSlugs.has(mod.slug.toLowerCase())) {
+      progress.skippedExisting.push(mod.title);
+      continue;
+    }
+
+    try {
+      const resolved = await resolveModrinthModBySlug(mod.slug, mcVersion, targetLoader);
+      if (resolved) {
+        callbacks.onInstallMod(instance.id, buildInstalledFpsMod(mod.slug, mod.title, resolved.version));
+        installedSlugs.add(mod.slug.toLowerCase());
+        progress.added.push(mod.title);
+        if (resolved.usedFallbackVersion) {
+          progress.fallbackMatched.push(`${mod.title} (${resolved.matchedMcVersion})`);
+        }
+      } else {
+        progress.unavailable.push(mod.title);
+      }
+    } catch {
+      progress.unavailable.push(mod.title);
+    }
+  }
+
+  progress.phase = 'done';
+  progress.currentModTitle = undefined;
+  const finalResult: AutoFpsProgress = {
+    ...progress,
+    added: [...progress.added],
+    skippedExisting: [...progress.skippedExisting],
+    unavailable: [...progress.unavailable],
+    fallbackMatched: [...progress.fallbackMatched],
+  };
+  callbacks.onProgress?.(finalResult);
+  return finalResult;
+}
+
+export async function runAutoFpsOptimize(
+  instance: MinecraftInstance,
+  callbacks: AutoFpsCallbacks
+): Promise<AutoFpsProgress> {
+  return installModPackBySlugs(instance, FPS_OPTIMIZATION_MODS, callbacks);
+}
+
+export function formatAutoFpsSummary(result: AutoFpsProgress): string {
+  const loaderLabel = LOADER_LABELS[result.targetLoader];
+  const prefix = result.switchedFromVanilla
+    ? `Đã tự chuyển hồ sơ từ Vanilla sang ${loaderLabel} ${result.mcVersion}. `
+    : `MC ${result.mcVersion} (${loaderLabel}): `;
+  const parts = [`đã thêm mới ${result.added.length} mod tối ưu FPS`];
+  if (result.skippedExisting.length > 0) {
+    parts.push(`đã có sẵn ${result.skippedExisting.length} mod`);
+  }
+  if (result.fallbackMatched.length > 0) {
+    parts.push(`khớp nhánh gần nhất cho ${result.fallbackMatched.length} mod`);
+  }
+  if (result.unavailable.length > 0) {
+    parts.push(`${result.unavailable.length} mod chưa hỗ trợ nhánh này`);
+  }
+  return `${prefix}Hoàn tất — ${parts.join(', ')}.`;
+}

@@ -1,0 +1,734 @@
+name: Build & Release Tauri Rust EXE
+
+on:
+  push:
+    branches: [ main ]
+    tags:
+      - 'v*'
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  build-tauri:
+    runs-on: windows-latest
+    steps:
+      - name: Checkout code
+        uses: actions/checkout@v4
+
+      - name: Setup Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: '20'
+
+      - name: Setup Bun
+        uses: oven-sh/setup-bun@v2
+
+      - name: Install Rust
+        uses: dtolnay/rust-toolchain@stable
+
+      - name: Build Web App
+        run: |
+          bun install
+          bun run build
+
+      - name: Setup Tauri, Icons & Standalone Rust Backend
+        shell: pwsh
+        run: |
+          $utf8NoBom = [System.Text.UTF8Encoding]::new($false)
+          bun add -d @tauri-apps/cli@latest
+          if (-Not (Test-Path "src-tauri")) {
+            bunx tauri init --ci --app-name "opsidian-client" --window-title "Opsidian Client" --frontend-dist "../dist" --dev-url "http://localhost:5173"
+          }
+
+          # Replace default Tauri icon with the real Opsidian Client icon
+          bunx tauri icon public/pwa-512x512.png --output src-tauri/icons
+
+          # Configure tauri.conf.json: app identifier, build cmd, icon set, and global Tauri API
+          $confPath = "src-tauri/tauri.conf.json"
+          $confRaw = Get-Content -Path $confPath -Raw
+          $conf = $confRaw | ConvertFrom-Json
+          $conf.identifier = "com.opsidian.client"
+          $conf.productName = "Opsidian Client"
+          if ($null -ne $conf.build) {
+            $conf.build.beforeBuildCommand = "bun run build"
+          }
+          if ($null -ne $conf.app) {
+            $conf.app | Add-Member -NotePropertyName "withGlobalTauri" -NotePropertyValue $true -Force
+          }
+          if ($null -ne $conf.bundle) {
+            $iconList = @(
+              "icons/32x32.png",
+              "icons/128x128.png",
+              "icons/128x128@2x.png",
+              "icons/icon.icns",
+              "icons/icon.ico"
+            )
+            $conf.bundle | Add-Member -NotePropertyName "icon" -NotePropertyValue $iconList -Force
+          }
+          [System.IO.File]::WriteAllText((Resolve-Path $confPath), ($conf | ConvertTo-Json -Depth 12), $utf8NoBom)
+
+          # Ensure required Cargo dependencies for standalone Minecraft download & launch
+          $cargoPath = "src-tauri/Cargo.toml"
+          $cargo = Get-Content -Path $cargoPath -Raw
+          $extraDeps = @()
+          if ($cargo -notmatch '(?m)^reqwest\s*=') {
+            $extraDeps += 'reqwest = { version = "0.12", default-features = false, features = ["blocking", "json", "native-tls"] }'
+          }
+          if ($cargo -notmatch '(?m)^zip\s*=') {
+            $extraDeps += 'zip = { version = "2", default-features = false, features = ["deflate"] }'
+          }
+          if ($extraDeps.Count -gt 0) {
+            $cargo = $cargo + "`n" + ($extraDeps -join "`n") + "`n"
+            [System.IO.File]::WriteAllText((Resolve-Path $cargoPath), $cargo, $utf8NoBom)
+          }
+
+          $rustCode = @'
+          use serde::{Deserialize, Serialize};
+          use serde_json::Value;
+          use std::fs::{self, File};
+          use std::io::{self, Write};
+          use std::path::{Component, Path, PathBuf};
+          use std::process::Command;
+          use tauri::{AppHandle, Emitter};
+
+          #[derive(Debug, Clone, Deserialize)]
+          #[serde(rename_all = "camelCase")]
+          struct ModEntry {
+              slug: Option<String>,
+              title: Option<String>,
+              file_name: String,
+              download_url: String,
+              enabled: Option<bool>,
+          }
+
+          #[derive(Debug, Clone, Serialize)]
+          struct LaunchProgressEvent {
+              stage: String,
+              progress: u8,
+              message: String,
+          }
+
+          #[derive(Debug, Clone, Serialize)]
+          struct DetectedJava {
+              path: String,
+              version: String,
+              vendor: Option<String>,
+          }
+
+          fn emit_progress(app: &AppHandle, stage: &str, progress: u8, message: impl Into<String>) {
+              let _ = app.emit(
+                  "launch-progress",
+                  LaunchProgressEvent {
+                      stage: stage.to_string(),
+                      progress,
+                      message: message.into(),
+                  },
+              );
+          }
+
+          fn sanitize_rel_segment(raw: &str, fallback: &str) -> String {
+              let trimmed = raw.trim();
+              if trimmed.is_empty()
+                  || trimmed.contains("..")
+                  || trimmed.contains('/')
+                  || trimmed.contains('\\')
+                  || trimmed.contains(':')
+              {
+                  return fallback.to_string();
+              }
+              trimmed.to_string()
+          }
+
+          fn sanitize_filename(raw: &str) -> String {
+              Path::new(raw)
+                  .components()
+                  .filter_map(|c| match c {
+                      Component::Normal(s) => Some(s.to_string_lossy().to_string()),
+                      _ => None,
+                  })
+                  .last()
+                  .filter(|s| !s.is_empty())
+                  .unwrap_or_else(|| "mod.jar".to_string())
+          }
+
+          fn get_client_dir(custom: Option<&str>) -> PathBuf {
+              let appdata = std::env::var("APPDATA").unwrap_or_else(|_| ".".to_string());
+              let folder = custom
+                  .map(|s| s.trim())
+                  .filter(|s| !s.is_empty() && !s.eq_ignore_ascii_case(".minecraft"))
+                  .map(|s| {
+                      let p = PathBuf::from(s);
+                      if p.is_absolute() {
+                          return p;
+                      }
+                      PathBuf::from(&appdata).join(sanitize_rel_segment(s, ".opsidian-client"))
+                  })
+                  .unwrap_or_else(|| PathBuf::from(&appdata).join(".opsidian-client"));
+              folder
+          }
+
+          fn parse_java_major(path_str: &str) -> String {
+              for part in path_str.split(&['\\', '/', '-', '_', ' '][..]) {
+                  if let Some(rest) = part.strip_prefix("jdk").or_else(|| part.strip_prefix("jre")) {
+                      let digits: String = rest.chars().take_while(|c| c.is_ascii_digit()).collect();
+                      if !digits.is_empty() {
+                          return digits;
+                      }
+                  }
+              }
+              for token in ["21", "17", "16", "11", "8"] {
+                  if path_str.contains(&format!("jdk-{token}"))
+                      || path_str.contains(&format!("jre-{token}"))
+                      || path_str.contains(&format!("jdk{token}"))
+                      || path_str.contains(&format!("jre{token}"))
+                      || path_str.contains(&format!("1.{token}"))
+                  {
+                      return token.to_string();
+                  }
+              }
+              "21".to_string()
+          }
+
+          #[tauri::command]
+          fn detect_java() -> Vec<DetectedJava> {
+              let mut javas = Vec::new();
+              let local_appdata = std::env::var("LOCALAPPDATA").unwrap_or_default();
+              let mut roots = vec![
+                  (r"C:\Program Files\Java".to_string(), "Oracle / OpenJDK"),
+                  (r"C:\Program Files\Eclipse Adoptium".to_string(), "Eclipse Adoptium"),
+                  (r"C:\Program Files\Zulu".to_string(), "Azul Zulu"),
+                  (r"C:\Program Files\Microsoft".to_string(), "Microsoft OpenJDK"),
+                  (r"C:\Program Files\BellSoft".to_string(), "BellSoft Liberica"),
+                  (r"C:\Program Files\Amazon Corretto".to_string(), "Amazon Corretto"),
+              ];
+              if !local_appdata.is_empty() {
+                  roots.push((
+                      format!(r"{local_appdata}\Programs\Eclipse Adoptium"),
+                      "Eclipse Adoptium",
+                  ));
+              }
+
+              for (root, vendor) in roots {
+                  if let Ok(entries) = fs::read_dir(root) {
+                      for entry in entries.flatten() {
+                          let java_exe = entry.path().join("bin").join("java.exe");
+                          if java_exe.exists() {
+                              let path_str = java_exe.to_string_lossy().to_string();
+                              let version = parse_java_major(&path_str);
+                              javas.push(DetectedJava {
+                                  path: path_str,
+                                  version,
+                                  vendor: Some(vendor.to_string()),
+                              });
+                          }
+                      }
+                  }
+              }
+              javas.sort_by(|a, b| {
+                  let va = a.version.parse::<u32>().unwrap_or(0);
+                  let vb = b.version.parse::<u32>().unwrap_or(0);
+                  vb.cmp(&va)
+              });
+              javas
+          }
+
+          #[tauri::command]
+          fn open_client_dir(dir: Option<String>, game_dir: Option<String>) -> Result<String, String> {
+              let chosen = dir.as_deref().or(game_dir.as_deref());
+              let target = get_client_dir(chosen);
+              let _ = fs::create_dir_all(&target);
+              Command::new("explorer")
+                  .arg(&target)
+                  .spawn()
+                  .map_err(|e| format!("Không thể mở thư mục .opsidian-client: {e}"))?;
+              Ok(target.to_string_lossy().to_string())
+          }
+
+          #[tauri::command]
+          fn open_minecraft_dir(dir: Option<String>, game_dir: Option<String>) -> Result<String, String> {
+              open_client_dir(dir, game_dir)
+          }
+
+          #[tauri::command]
+          fn open_url(url: String) -> Result<(), String> {
+              let trimmed = url.trim();
+              if !trimmed.starts_with("https://") && !trimmed.starts_with("http://") {
+                  return Err("Chỉ cho phép mở đường dẫn http/https.".to_string());
+              }
+              Command::new("explorer")
+                  .arg(trimmed)
+                  .spawn()
+                  .map_err(|e| format!("Không thể mở trình duyệt: {e}"))?;
+              Ok(())
+          }
+
+          fn download_file(client: &reqwest::blocking::Client, url: &str, dest: &Path) -> Result<(), String> {
+              if dest.exists() {
+                  if let Ok(meta) = fs::metadata(dest) {
+                      if meta.len() > 0 {
+                          return Ok(());
+                      }
+                  }
+              }
+              if let Some(parent) = dest.parent() {
+                  fs::create_dir_all(parent).map_err(|e| format!("Lỗi tạo thư mục: {e}"))?;
+              }
+              let resp = client
+                  .get(url)
+                  .send()
+                  .map_err(|e| format!("Lỗi tải {url}: {e}"))?;
+              if !resp.status().is_success() {
+                  return Err(format!("HTTP {} khi tải {url}", resp.status()));
+              }
+              let bytes = resp.bytes().map_err(|e| format!("Lỗi đọc dữ liệu {url}: {e}"))?;
+              let mut file = File::create(dest).map_err(|e| format!("Lỗi ghi file {:?}: {e}", dest))?;
+              file.write_all(&bytes)
+                  .map_err(|e| format!("Lỗi lưu file {:?}: {e}", dest))?;
+              Ok(())
+          }
+
+          fn rule_allows_windows(rules: Option<&Vec<Value>>) -> bool {
+              let Some(list) = rules else {
+                  return true;
+              };
+              if list.is_empty() {
+                  return true;
+              }
+              let mut allowed = false;
+              for rule in list {
+                  let action = rule.get("action").and_then(|v| v.as_str()).unwrap_or("allow");
+                  let os_name = rule
+                      .get("os")
+                      .and_then(|o| o.get("name"))
+                      .and_then(|n| n.as_str());
+                  let matches = match os_name {
+                      None => true,
+                      Some(name) => name.eq_ignore_ascii_case("windows"),
+                  };
+                  if matches {
+                      allowed = action == "allow";
+                  }
+              }
+              allowed
+          }
+
+          fn extract_natives(jar_path: &Path, natives_dir: &Path) {
+              let Ok(file) = File::open(jar_path) else {
+                  return;
+              };
+              let Ok(mut archive) = zip::ZipArchive::new(file) else {
+                  return;
+              };
+              let _ = fs::create_dir_all(natives_dir);
+              for i in 0..archive.len() {
+                  let Ok(mut entry) = archive.by_index(i) else {
+                      continue;
+                  };
+                  let name = entry.name().to_string();
+                  if name.starts_with("META-INF/") || entry.is_dir() {
+                      continue;
+                  }
+                  if name.ends_with(".dll") {
+                      let out_name = sanitize_filename(&name);
+                      let out_path = natives_dir.join(out_name);
+                      if !out_path.exists() {
+                          if let Ok(mut out_file) = File::create(&out_path) {
+                              let _ = io::copy(&mut entry, &mut out_file);
+                          }
+                      }
+                  }
+              }
+          }
+
+          fn maven_to_path(coord: &str) -> Option<String> {
+              let parts: Vec<&str> = coord.split(':').collect();
+              if parts.len() < 3 {
+                  return None;
+              }
+              let group = parts[0].replace('.', "/");
+              let artifact = parts[1];
+              let version = parts[2];
+              let classifier = if parts.len() >= 4 {
+                  format!("-{}", parts[3])
+              } else {
+                  String::new()
+              };
+              Some(format!(
+                  "{group}/{artifact}/{version}/{artifact}-{version}{classifier}.jar"
+              ))
+          }
+
+          fn offline_uuid_hex(username: &str) -> String {
+              let mut h1: u64 = 0xcbf29ce484222325;
+              let mut h2: u64 = 0x84222325cbf29ce4;
+              for b in format!("OfflinePlayer:{username}").bytes() {
+                  h1 ^= b as u64;
+                  h1 = h1.wrapping_mul(0x100000001b3);
+                  h2 ^= (b as u64).wrapping_add(17);
+                  h2 = h2.wrapping_mul(0x100000001b3);
+              }
+              format!("{h1:016x}{h2:016x}")
+          }
+
+          fn run_launch_blocking(
+              app: &AppHandle,
+              version: String,
+              loader: String,
+              username: String,
+              ram_gb: f64,
+              java_path: String,
+              game_dir: Option<String>,
+              jvm_args: Vec<String>,
+              mods: Vec<ModEntry>,
+          ) -> Result<String, String> {
+              let safe_version = sanitize_rel_segment(&version, "1.21.11");
+              let client_dir = get_client_dir(game_dir.as_deref());
+              let versions_dir = client_dir.join("versions").join(&safe_version);
+              let libraries_dir = client_dir.join("libraries");
+              let assets_dir = client_dir.join("assets");
+              let natives_dir = versions_dir.join("natives");
+              let mods_dir = client_dir.join("mods");
+
+              for d in [&client_dir, &versions_dir, &libraries_dir, &assets_dir, &natives_dir, &mods_dir] {
+                  fs::create_dir_all(d).map_err(|e| format!("Không thể tạo thư mục game: {e}"))?;
+              }
+
+              let http = reqwest::blocking::Client::builder()
+                  .user_agent("OpsidianClient/1.0.0")
+                  .build()
+                  .map_err(|e| format!("Lỗi khởi tạo HTTP client: {e}"))?;
+
+              // Step 1: Mojang manifest & client jar
+              emit_progress(
+                  app,
+                  "manifest",
+                  12,
+                  format!("(1/4) Đang tải manifest Minecraft {safe_version} từ Mojang..."),
+              );
+              let manifest: Value = http
+                  .get("https://piston-meta.mojang.com/mc/game/version_manifest_v2.json")
+                  .send()
+                  .map_err(|e| format!("Không thể tải manifest từ Mojang: {e}"))?
+                  .json()
+                  .map_err(|e| format!("Manifest Mojang không hợp lệ: {e}"))?;
+
+              let version_url = manifest
+                  .get("versions")
+                  .and_then(|v| v.as_array())
+                  .and_then(|arr| {
+                      arr.iter()
+                          .find(|item| item.get("id").and_then(|i| i.as_str()) == Some(&safe_version))
+                  })
+                  .and_then(|item| item.get("url"))
+                  .and_then(|u| u.as_str())
+                  .ok_or_else(|| format!("Không tìm thấy phiên bản Minecraft {safe_version} trên Mojang."))?;
+
+              let version_json_path = versions_dir.join(format!("{safe_version}.json"));
+              let version_json: Value = http
+                  .get(version_url)
+                  .send()
+                  .map_err(|e| format!("Không thể tải thông tin MC {safe_version}: {e}"))?
+                  .json()
+                  .map_err(|e| format!("Dữ liệu MC {safe_version} không hợp lệ: {e}"))?;
+              let _ = fs::write(&version_json_path, serde_json::to_string_pretty(&version_json).unwrap_or_default());
+
+              let client_jar_path = versions_dir.join(format!("{safe_version}.jar"));
+              if let Some(client_url) = version_json
+                  .get("downloads")
+                  .and_then(|d| d.get("client"))
+                  .and_then(|c| c.get("url"))
+                  .and_then(|u| u.as_str())
+              {
+                  download_file(&http, client_url, &client_jar_path)?;
+              }
+
+              // Step 2: Libraries & asset index
+              emit_progress(
+                  app,
+                  "assets",
+                  34,
+                  format!("(2/4) Đang tải thư viện & tài nguyên MC {safe_version} vào .opsidian-client..."),
+              );
+              let mut classpath: Vec<String> = Vec::new();
+              if let Some(libs) = version_json.get("libraries").and_then(|l| l.as_array()) {
+                  let total = libs.len().max(1);
+                  for (idx, lib) in libs.iter().enumerate() {
+                      if !rule_allows_windows(lib.get("rules").and_then(|r| r.as_array())) {
+                          continue;
+                      }
+                      if let Some(artifact) = lib.get("downloads").and_then(|d| d.get("artifact")) {
+                          let rel_path = artifact.get("path").and_then(|p| p.as_str());
+                          let url = artifact.get("url").and_then(|u| u.as_str());
+                          if let (Some(rp), Some(u)) = (rel_path, url) {
+                              let dest = libraries_dir.join(rp);
+                              if download_file(&http, u, &dest).is_ok() {
+                                  if rp.contains("natives-windows") {
+                                      extract_natives(&dest, &natives_dir);
+                                  } else {
+                                      classpath.push(dest.to_string_lossy().to_string());
+                                  }
+                              }
+                          }
+                      }
+                      if let Some(native_win) = lib
+                          .get("downloads")
+                          .and_then(|d| d.get("classifiers"))
+                          .and_then(|c| c.get("natives-windows"))
+                      {
+                          if let (Some(rp), Some(u)) = (
+                              native_win.get("path").and_then(|p| p.as_str()),
+                              native_win.get("url").and_then(|u| u.as_str()),
+                          ) {
+                              let dest = libraries_dir.join(rp);
+                              if download_file(&http, u, &dest).is_ok() {
+                                  extract_natives(&dest, &natives_dir);
+                              }
+                          }
+                      }
+                      if idx % 20 == 0 {
+                          let pct = 34 + ((idx * 24) / total) as u8;
+                          emit_progress(
+                              app,
+                              "assets",
+                              pct,
+                              format!("(2/4) Đang tải thư viện ({}/{total})...", idx + 1),
+                          );
+                      }
+                  }
+              }
+
+              let asset_index_id = version_json
+                  .get("assetIndex")
+                  .and_then(|a| a.get("id"))
+                  .and_then(|i| i.as_str())
+                  .unwrap_or("17");
+              if let Some(index_url) = version_json
+                  .get("assetIndex")
+                  .and_then(|a| a.get("url"))
+                  .and_then(|u| u.as_str())
+              {
+                  let index_dest = assets_dir.join("indexes").join(format!("{asset_index_id}.json"));
+                  let _ = download_file(&http, index_url, &index_dest);
+              }
+
+              // Step 3: Fabric Loader (when selected or auto-upgraded from Vanilla)
+              let mut main_class = version_json
+                  .get("mainClass")
+                  .and_then(|m| m.as_str())
+                  .unwrap_or("net.minecraft.client.main.Main")
+                  .to_string();
+
+              if loader.eq_ignore_ascii_case("fabric") {
+                  emit_progress(
+                      app,
+                      "loader",
+                      62,
+                      format!("(3/4) Đang cài Fabric Loader cho MC {safe_version}..."),
+                  );
+                  let meta_url = format!("https://meta.fabricmc.net/v2/versions/loader/{safe_version}");
+                  if let Ok(resp) = http.get(&meta_url).send() {
+                      if let Ok(list) = resp.json::<Vec<Value>>() {
+                          if let Some(loader_ver) = list
+                              .first()
+                              .and_then(|item| item.get("loader"))
+                              .and_then(|l| l.get("version"))
+                              .and_then(|v| v.as_str())
+                          {
+                              let profile_url = format!(
+                                  "https://meta.fabricmc.net/v2/versions/loader/{safe_version}/{loader_ver}/profile/json"
+                              );
+                              if let Ok(prof_resp) = http.get(&profile_url).send() {
+                                  if let Ok(profile) = prof_resp.json::<Value>() {
+                                      if let Some(mc) = profile.get("mainClass").and_then(|m| m.as_str()) {
+                                          main_class = mc.to_string();
+                                      }
+                                      if let Some(flibs) = profile.get("libraries").and_then(|l| l.as_array()) {
+                                          for flib in flibs {
+                                              let base_url = flib
+                                                  .get("url")
+                                                  .and_then(|u| u.as_str())
+                                                  .unwrap_or("https://maven.fabricmc.net/");
+                                              if let Some(name) = flib.get("name").and_then(|n| n.as_str()) {
+                                                  if let Some(rel) = maven_to_path(name) {
+                                                      let url = format!(
+                                                          "{}/{}",
+                                                          base_url.trim_end_matches('/'),
+                                                          rel
+                                                      );
+                                                      let dest = libraries_dir.join(&rel);
+                                                      if download_file(&http, &url, &dest).is_ok() {
+                                                          classpath.push(dest.to_string_lossy().to_string());
+                                                      }
+                                                  }
+                                              }
+                                          }
+                                      }
+                                  }
+                              }
+                          }
+                      }
+                  }
+              }
+
+              classpath.push(client_jar_path.to_string_lossy().to_string());
+
+              // Step 4: Download enabled mods (.jar) into .opsidian-client/mods & launch Java
+              let enabled_mods: Vec<&ModEntry> = mods
+                  .iter()
+                  .filter(|m| m.enabled.unwrap_or(true) && !m.download_url.trim().is_empty())
+                  .collect();
+              emit_progress(
+                  app,
+                  "java",
+                  80,
+                  format!("(4/4) Đang tải {} mod (.jar) vào .opsidian-client/mods...", enabled_mods.len()),
+              );
+              let mut downloaded_mods = 0usize;
+              for m in &enabled_mods {
+                  let safe_name = sanitize_filename(&m.file_name);
+                  let dest = mods_dir.join(safe_name);
+                  if download_file(&http, m.download_url.trim(), &dest).is_ok() {
+                      downloaded_mods += 1;
+                  }
+              }
+
+              let java_bin = {
+                  let trimmed = java_path.trim();
+                  if !trimmed.is_empty() && trimmed != "java" && Path::new(trimmed).exists() {
+                      trimmed.to_string()
+                  } else {
+                      let detected = detect_java();
+                      detected
+                          .first()
+                          .map(|j| j.path.clone())
+                          .unwrap_or_else(|| "java".to_string())
+                  }
+              };
+
+              let ram_mb = (ram_gb.max(1.0).min(32.0) * 1024.0).round() as u64;
+              let cp_joined = classpath.join(";");
+              let clean_user = if username.trim().is_empty() {
+                  "OpsidianPlayer"
+              } else {
+                  username.trim()
+              };
+              let uuid = offline_uuid_hex(clean_user);
+
+              emit_progress(
+                  app,
+                  "java",
+                  95,
+                  format!("(4/4) Đang khởi động Java ({ram_mb} MB RAM, {downloaded_mods} mod)..."),
+              );
+
+              let mut cmd = Command::new(&java_bin);
+              cmd.arg(format!("-Xmx{ram_mb}M"))
+                  .arg(format!("-Djava.library.path={}", natives_dir.to_string_lossy()))
+                  .arg("-Dminecraft.launcher.brand=OpsidianClient")
+                  .arg("-Dminecraft.launcher.version=1.0.0");
+              for arg in jvm_args {
+                  let t = arg.trim();
+                  if !t.is_empty() && !t.starts_with("-Xmx") && !t.starts_with("-Xms") {
+                      cmd.arg(t);
+                  }
+              }
+              cmd.arg("-cp")
+                  .arg(&cp_joined)
+                  .arg(&main_class)
+                  .arg("--username")
+                  .arg(clean_user)
+                  .arg("--version")
+                  .arg(&safe_version)
+                  .arg("--gameDir")
+                  .arg(&client_dir)
+                  .arg("--assetsDir")
+                  .arg(&assets_dir)
+                  .arg("--assetIndex")
+                  .arg(asset_index_id)
+                  .arg("--uuid")
+                  .arg(&uuid)
+                  .arg("--accessToken")
+                  .arg("0")
+                  .arg("--userType")
+                  .arg("legacy")
+                  .current_dir(&client_dir);
+
+              cmd.spawn().map_err(|e| {
+                  format!(
+                      "Không thể khởi chạy Java ({java_bin}): {e}. Vui lòng chọn đúng đường dẫn java.exe ở tab Java."
+                  )
+              })?;
+
+              emit_progress(
+                  app,
+                  "done",
+                  100,
+                  format!("Minecraft {safe_version} đã khởi động từ .opsidian-client ({downloaded_mods} mod)."),
+              );
+              Ok(format!("Đang khởi động Minecraft {safe_version} từ .opsidian-client..."))
+          }
+
+          #[allow(clippy::too_many_arguments)]
+          #[tauri::command]
+          async fn launch_minecraft(
+              app: AppHandle,
+              version: String,
+              loader: String,
+              username: String,
+              account_type: Option<String>,
+              ram_gb: Option<f64>,
+              java_path: Option<String>,
+              game_dir: Option<String>,
+              jvm_args: Option<Vec<String>>,
+              mods: Option<Vec<ModEntry>>,
+              active_modules: Option<Vec<String>>,
+          ) -> Result<String, String> {
+              let _ = (account_type, active_modules);
+              let app_clone = app.clone();
+              tauri::async_runtime::spawn_blocking(move || {
+                  run_launch_blocking(
+                      &app_clone,
+                      version,
+                      loader,
+                      username,
+                      ram_gb.unwrap_or(4.0),
+                      java_path.unwrap_or_else(|| "java".to_string()),
+                      game_dir,
+                      jvm_args.unwrap_or_default(),
+                      mods.unwrap_or_default(),
+                  )
+              })
+              .await
+              .map_err(|e| format!("Lỗi tác vụ nền: {e}"))?
+          }
+
+          #[cfg_attr(mobile, tauri::mobile_entry_point)]
+          pub fn run() {
+              tauri::Builder::default()
+                  .invoke_handler(tauri::generate_handler![
+                      detect_java,
+                      open_client_dir,
+                      open_minecraft_dir,
+                      open_url,
+                      launch_minecraft
+                  ])
+                  .run(tauri::generate_context!())
+                  .expect("error while running tauri application");
+          }
+          '@
+          $libRsPath = Join-Path (Get-Location) "src-tauri/src/lib.rs"
+          [System.IO.File]::WriteAllText($libRsPath, $rustCode, $utf8NoBom)
+
+      - name: Build Tauri EXE
+        run: bunx tauri build --bundles nsis
+
+      - name: Upload EXE to GitHub Releases
+        uses: softprops/action-gh-release@v2
+        with:
+          tag_name: ${{ startsWith(github.ref, 'refs/tags/') && github.ref_name || 'v1.0.0' }}
+          name: Opsidian Client ${{ startsWith(github.ref, 'refs/tags/') && github.ref_name || 'v1.0.0' }}
+          files: |
+            src-tauri/target/release/opsidian-client.exe
+            src-tauri/target/release/bundle/nsis/*.exe
