@@ -33,7 +33,7 @@ jobs:
           bun install
           bun run build
 
-      - name: Setup Tauri, App Icon & Rust Backend
+      - name: Setup Tauri & App Icon
         shell: pwsh
         run: |
           bun add -d @tauri-apps/cli@latest
@@ -71,107 +71,6 @@ jobs:
             $bmp.Dispose()
           }
           bunx tauri icon $iconSource
-
-          # Nạp mã nguồn Rust Backend nếu chưa có sẵn lệnh launch_minecraft
-          $libFile = "src-tauri/src/lib.rs"
-          $currentLib = ""
-          if (Test-Path $libFile) { $currentLib = Get-Content $libFile -Raw }
-          if ($currentLib -notmatch "launch_minecraft") {
-            $rustCode = @'
-          use std::fs;
-          use std::path::PathBuf;
-          use std::process::Command;
-          use serde_json::Value;
-
-          fn get_mc_dir() -> PathBuf {
-              let appdata = std::env::var("APPDATA").unwrap_or_else(|_| ".".to_string());
-              PathBuf::from(appdata).join(".minecraft")
-          }
-
-          #[tauri::command]
-          fn detect_java() -> Vec<String> {
-              let mut javas = Vec::new();
-              let roots = [
-                  r"C:\Program Files\Java",
-                  r"C:\Program Files\Eclipse Adoptium",
-                  r"C:\Program Files\Zulu",
-                  r"C:\Program Files\Microsoft",
-              ];
-              for root in roots {
-                  if let Ok(entries) = fs::read_dir(root) {
-                      for entry in entries.flatten() {
-                          let java_exe = entry.path().join("bin").join("java.exe");
-                          if java_exe.exists() {
-                              javas.push(java_exe.to_string_lossy().to_string());
-                          }
-                      }
-                  }
-              }
-              if javas.is_empty() {
-                  javas.push("java".to_string());
-              }
-              javas
-          }
-
-          #[tauri::command]
-          fn open_minecraft_dir() -> Result<String, String> {
-              let dir = get_mc_dir();
-              let _ = fs::create_dir_all(&dir);
-              Command::new("explorer")
-                  .arg(&dir)
-                  .spawn()
-                  .map_err(|e| e.to_string())?;
-              Ok(dir.to_string_lossy().to_string())
-          }
-
-          #[tauri::command]
-          fn launch_minecraft(payload: Value) -> Result<String, String> {
-              let mc_dir = get_mc_dir();
-              let _ = fs::create_dir_all(mc_dir.join("mods"));
-
-              let java_path = payload.get("javaPath")
-                  .and_then(|v| v.as_str())
-                  .filter(|s| !s.is_empty())
-                  .unwrap_or("java");
-
-              let version = payload.get("version")
-                  .and_then(|v| v.as_str())
-                  .unwrap_or("1.21.11");
-
-              let version_jar = mc_dir.join("versions").join(version).join(format!("{}.jar", version));
-              if !version_jar.exists() {
-                  return Err(format!(
-                      "Chưa tìm thấy file game Minecraft {} trong .minecraft. Hãy chạy phiên bản {} qua bộ cài gốc 1 lần để tải tài nguyên nền!",
-                      version, version
-                  ));
-              }
-
-              let ram_gb = payload.get("ramGb").and_then(|v| v.as_u64()).unwrap_or(4);
-              Command::new(java_path)
-                  .arg(format!("-Xmx{}G", ram_gb))
-                  .arg("-jar")
-                  .arg(&version_jar)
-                  .current_dir(&mc_dir)
-                  .spawn()
-                  .map_err(|e| format!("Lỗi khởi chạy Java: {}", e))?;
-
-              Ok(format!("Đang khởi động Minecraft {}...", version))
-          }
-
-          #[cfg_attr(mobile, tauri::mobile_entry_point)]
-          pub fn run() {
-              tauri::Builder::default()
-                  .invoke_handler(tauri::generate_handler![
-                      detect_java,
-                      open_minecraft_dir,
-                      launch_minecraft
-                  ])
-                  .run(tauri::generate_context!())
-                  .expect("error while running tauri application");
-          }
-          '@
-            Set-Content -Path $libFile -Value $rustCode -Encoding UTF8
-          }
 
       - name: Build Tauri EXE
         run: bunx tauri build --bundles nsis
