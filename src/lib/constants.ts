@@ -16,7 +16,7 @@ import type {
   WalletState,
 } from '../types';
 
-export const APP_VERSION = '1.1.0';
+export const APP_VERSION = '1.2.0';
 export const GITHUB_REPO_URL = 'https://github.com/nguyenbao23/opsidian-client';
 export const GITHUB_RELEASES_URL = 'https://github.com/nguyenbao23/opsidian-client/releases';
 

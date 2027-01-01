@@ -562,13 +562,13 @@ export default function App() {
         await launchMinecraftViaTauri(payload);
         setLaunchState({
           active: false,
-          stage: 'done',
-          progress: 100,
-          message: `Minecraft ${target.mcVersion} (${loaderLabel}) đã mở từ .opsidian-client với ${payload.mods.length} mod.`,
-          instanceName: target.name,
-          loaderLabel,
+          stage: 'manifest',
+          progress: 0,
+          message: '',
         });
-        showToast(`Đã khởi chạy Minecraft ${target.mcVersion} (.opsidian-client)`);
+        showToast(
+          `Đã mở Minecraft ${target.mcVersion} (${loaderLabel}) từ .opsidian-client`
+        );
       } finally {
         window.clearTimeout(stageTimer1);
         window.clearTimeout(stageTimer2);
