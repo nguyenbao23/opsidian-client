@@ -301,3 +301,37 @@ export async function pollMicrosoftDeviceAuth(
     deviceCode,
   });
 }
+
+export interface UpdateProgressEvent {
+  stage?: 'downloading' | 'installing' | 'restarting' | 'error' | string;
+  progress?: number;
+  message?: string;
+}
+
+export async function subscribeUpdateProgress(
+  onProgress: (data: UpdateProgressEvent) => void
+): Promise<() => void> {
+  if (typeof window === 'undefined') return () => undefined;
+  const win = window as TauriWindow;
+  const listen = win.__TAURI__?.event?.listen;
+  if (typeof listen !== 'function') return () => undefined;
+  try {
+    return await listen<UpdateProgressEvent>('update-progress', (evt) => {
+      if (evt?.payload) onProgress(evt.payload);
+    });
+  } catch {
+    return () => undefined;
+  }
+}
+
+export async function selfUpdateAppViaTauri(params?: {
+  downloadUrl?: string;
+  fileName?: string;
+  version?: string;
+}): Promise<string> {
+  return tauriInvoke<string>('self_update_app', {
+    downloadUrl: params?.downloadUrl || null,
+    fileName: params?.fileName || null,
+    version: params?.version || null,
+  });
+}

@@ -202,6 +202,9 @@ export async function checkClientUpdate(
     const hasUpdate = compareSemver(latestVersion, currentVersion) > 0;
     const assets = Array.isArray(data.assets) ? data.assets : [];
     const exeAsset =
+      assets.find(
+        (a) => typeof a.name === 'string' && /(setup|installer).*\.exe$/i.test(a.name)
+      ) ||
       assets.find((a) => typeof a.name === 'string' && /\.exe$/i.test(a.name)) ||
       assets.find(
         (a) => typeof a.name === 'string' && /\.(msi|zip|dmg|AppImage)$/i.test(a.name)

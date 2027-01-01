@@ -13,7 +13,12 @@ import {
 } from 'lucide-react';
 import type { ClientUpdateInfo, InstalledMod, MinecraftInstance } from '../types';
 import { checkClientUpdate, fetchProjectVersions } from '../lib/api';
-import { openExternalUrl } from '../lib/tauriBridge';
+import {
+  isTauriRuntime,
+  openExternalUrl,
+  selfUpdateAppViaTauri,
+  subscribeUpdateProgress,
+} from '../lib/tauriBridge';
 import {
   APP_VERSION,
   compareMcVersionDesc,
@@ -63,6 +68,10 @@ export function VersionUpdateModal({
   const [checkingClient, setCheckingClient] = useState(false);
   const [clientInfo, setClientInfo] = useState<ClientUpdateInfo | null>(null);
   const [clientErr, setClientErr] = useState('');
+  const [selfUpdating, setSelfUpdating] = useState(false);
+  const [selfUpdatePct, setSelfUpdatePct] = useState(0);
+  const [selfUpdateMsg, setSelfUpdateMsg] = useState('');
+  const inDesktopApp = isTauriRuntime();
 
   const instance = useMemo(
     () => instances.find((i) => i.id === targetInstanceId) || instances[0],
@@ -86,8 +95,26 @@ export function VersionUpdateModal({
       setProgressText('');
       setProgressPct(0);
       setClientErr('');
+      setSelfUpdating(false);
+      setSelfUpdatePct(0);
+      setSelfUpdateMsg('');
     }
   }, [open, initialTab]);
+
+  useEffect(() => {
+    if (!open || !inDesktopApp) return;
+    let unsub: (() => void) | undefined;
+    subscribeUpdateProgress((evt) => {
+      if (typeof evt.progress === 'number') setSelfUpdatePct(evt.progress);
+      if (evt.message) setSelfUpdateMsg(evt.message);
+      if (evt.stage === 'error') setSelfUpdating(false);
+    }).then((fn) => {
+      unsub = fn;
+    });
+    return () => {
+      unsub?.();
+    };
+  }, [open, inDesktopApp]);
 
   useEffect(() => {
     if (!open || tab !== 'client' || clientInfo || checkingClient) return;
@@ -204,6 +231,29 @@ export function VersionUpdateModal({
       setClientErr(err instanceof Error ? err.message : 'Không thể kiểm tra bản cập nhật.');
     } finally {
       setCheckingClient(false);
+    }
+  };
+
+  const handleSelfUpdateWindows = async () => {
+    setSelfUpdating(true);
+    setClientErr('');
+    setSelfUpdatePct(3);
+    setSelfUpdateMsg('Đang kết nối GitHub để tải bản cập nhật...');
+    try {
+      const msg = await selfUpdateAppViaTauri({
+        downloadUrl: clientInfo?.downloadUrl,
+        fileName: clientInfo?.downloadFileName,
+        version: clientInfo?.latestVersion,
+      });
+      setSelfUpdatePct(100);
+      setSelfUpdateMsg(msg || 'Đang tự động cài đặt và mở lại Opsidian Client...');
+    } catch (err) {
+      setSelfUpdating(false);
+      setClientErr(
+        err instanceof Error
+          ? err.message
+          : 'Không thể tự cập nhật trực tiếp. Bạn có thể bấm tải thủ công hoặc cập nhật lại bản cài .exe mới nhất.'
+      );
     }
   };
 
@@ -528,7 +578,42 @@ export function VersionUpdateModal({
                     </pre>
                   )}
 
+                  {selfUpdating && (
+                    <div className="space-y-1.5">
+                      <div className="flex items-center justify-between text-xs text-emerald-300">
+                        <span className="inline-flex items-center gap-2 truncate">
+                          <Loader2 className="h-3.5 w-3.5 animate-spin shrink-0" />
+                          <span className="truncate">{selfUpdateMsg || 'Đang cập nhật tự động...'}</span>
+                        </span>
+                        <span className="font-mono tabular-nums">{selfUpdatePct}%</span>
+                      </div>
+                      <div className="h-2 rounded-full bg-[#1a222b] overflow-hidden">
+                        <div
+                          className="h-full bg-gradient-to-r from-emerald-500 to-teal-300 transition-all duration-300"
+                          style={{ width: `${Math.max(4, selfUpdatePct)}%` }}
+                        />
+                      </div>
+                    </div>
+                  )}
+
                   <div className="flex flex-wrap items-center gap-2">
+                    {inDesktopApp && clientInfo.downloadUrl && (
+                      <button
+                        type="button"
+                        onClick={handleSelfUpdateWindows}
+                        disabled={selfUpdating}
+                        className="ops-cta-sheen inline-flex items-center gap-1.5 rounded-lg bg-emerald-500 hover:bg-emerald-400 disabled:opacity-60 px-4 py-2 text-xs font-semibold text-[#061510]"
+                      >
+                        {selfUpdating ? (
+                          <Loader2 className="h-3.5 w-3.5 animate-spin" />
+                        ) : (
+                          <ArrowUpCircle className="h-3.5 w-3.5" />
+                        )}
+                        <span>
+                          {selfUpdating ? 'Đang tự động cập nhật...' : 'Cập nhật tự động ngay trong app'}
+                        </span>
+                      </button>
+                    )}
                     {clientInfo.downloadUrl && (
                       <a
                         href={clientInfo.downloadUrl}
@@ -538,10 +623,18 @@ export function VersionUpdateModal({
                           e.preventDefault();
                           void openExternalUrl(clientInfo.downloadUrl!);
                         }}
-                        className="inline-flex items-center gap-1.5 rounded-lg bg-emerald-500 hover:bg-emerald-400 px-3.5 py-2 text-xs font-semibold text-[#061510]"
+                        className={`inline-flex items-center gap-1.5 rounded-lg px-3.5 py-2 text-xs font-semibold ${
+                          inDesktopApp
+                            ? 'border border-[#2c3b4b] bg-[#131922] hover:bg-[#1c2633] text-[#d7e2e4]'
+                            : 'bg-emerald-500 hover:bg-emerald-400 text-[#061510]'
+                        }`}
                       >
                         <Download className="h-3.5 w-3.5" />
-                        <span>Tải {clientInfo.downloadFileName || 'bản cập nhật (.exe)'}</span>
+                        <span>
+                          {inDesktopApp
+                            ? 'Tải thủ công (.exe)'
+                            : `Tải ${clientInfo.downloadFileName || 'bản cập nhật (.exe)'}`}
+                        </span>
                       </a>
                     )}
                     <a
@@ -558,6 +651,12 @@ export function VersionUpdateModal({
                       <span>Xem trên GitHub</span>
                     </a>
                   </div>
+
+                  {!inDesktopApp && (
+                    <p className="text-[11px] text-[#83999f] leading-relaxed">
+                      Mẹo: khi dùng bản desktop Windows (.exe), bạn có thể bấm nút cập nhật tự động ngay trong app — tự tải nền, gỡ cờ chặn Windows và mở lại mà không cần tải thủ công.
+                    </p>
+                  )}
                 </div>
               )}
             </>
