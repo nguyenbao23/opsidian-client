@@ -77,9 +77,9 @@ jobs:
           bunx tauri icon $iconSource
 
           $rustCode = @'
-          use std::fs;
+                    use std::fs;
           use std::os::windows::process::CommandExt;
-          use std::path::PathBuf;
+          use std::path::{Path, PathBuf};
           use std::process::Command;
           use serde_json::Value;
 
@@ -104,6 +104,21 @@ jobs:
                   }
               }
               None
+          }
+
+          fn collect_jars(dir: &Path, jars: &mut Vec<String>) {
+              if let Ok(entries) = fs::read_dir(dir) {
+                  for entry in entries.flatten() {
+                      let path = entry.path();
+                      if path.is_dir() {
+                          collect_jars(&path, jars);
+                      } else if let Some(ext) = path.extension() {
+                          if ext == "jar" {
+                              jars.push(path.to_string_lossy().to_string());
+                          }
+                      }
+                  }
+              }
           }
 
           #[tauri::command]
@@ -155,7 +170,7 @@ jobs:
           #[tauri::command]
           fn install_java_25() -> Result<String, String> {
               let client_dir = get_client_dir();
-              let runtime_dir = client_dir.join("runtime").join("java-25");
+              let runtime_dir = client_dir.join("runtime").join("java-21");
 
               if let Some(existing) = find_javaw_in_dir(&runtime_dir) {
                   return Ok(existing);
@@ -166,8 +181,8 @@ jobs:
               }
 
               let _ = fs::create_dir_all(&runtime_dir);
-              let zip_path = client_dir.join("runtime").join("temurin-25.zip");
-              let url = format!("{}{}", "https://api.adoptium.", "net/v3/binary/latest/25/ga/windows/x64/jdk/hotspot/normal/eclipse?project=jdk");
+              let zip_path = client_dir.join("runtime").join("temurin-21.zip");
+              let url = format!("{}{}", "https://api.adoptium.", "net/v3/binary/latest/21/ga/windows/x64/jdk/hotspot/normal/eclipse?project=jdk");
 
               let ps_script = format!(
                   "$ProgressPreference = 'SilentlyContinue'; Invoke-WebRequest -Uri '{}' -OutFile '{}'; Expand-Archive -Path '{}' -DestinationPath '{}' -Force; Remove-Item '{}' -Force",
@@ -182,10 +197,10 @@ jobs:
                   .args(["-NoProfile", "-WindowStyle", "Hidden", "-Command", &ps_script])
                   .creation_flags(CREATE_NO_WINDOW)
                   .status()
-                  .map_err(|e| format!("Lỗi chạy trình tải Java 25: {}", e))?;
+                  .map_err(|e| format!("Lỗi chạy trình tải Java: {}", e))?;
 
               if !status.success() {
-                  return Err("Không thể tải Java 25 từ Adoptium. Vui lòng kiểm tra kết nối mạng!".to_string());
+                  return Err("Không thể tải Java tự động từ Adoptium. Vui lòng kiểm tra kết nối mạng!".to_string());
               }
 
               if let Some(installed) = find_javaw_in_dir(&runtime_dir) {
@@ -210,18 +225,29 @@ jobs:
           fn launch_minecraft(payload: Value) -> Result<String, String> {
               let client_dir = get_client_dir();
               let mods_dir = client_dir.join("mods");
+              let libs_dir = client_dir.join("libraries");
+              let assets_dir = client_dir.join("assets");
               let _ = fs::create_dir_all(&mods_dir);
 
-              let auto_install_java = payload.get("autoInstallJava").and_then(|v| v.as_bool()).unwrap_or(true);
+              // 1. Kiểm tra và tự tải Java nếu máy chưa có
               let mut java_path = payload.get("javaPath")
                   .and_then(|v| v.as_str())
                   .unwrap_or("")
                   .to_string();
 
-              if java_path.is_empty() || java_path == "java" || java_path == "javaw" || (auto_install_java && !java_path.contains("25") && !java_path.contains("24") && !java_path.contains("22")) {
-                  if let Ok(j25) = install_java_25() {
-                      java_path = j25;
-                  } else if java_path.is_empty() {
+              if java_path.is_empty() || java_path == "java" || java_path == "javaw" {
+                  let detected = detect_java();
+                  if let Some(first) = detected.first() {
+                      if first != "javaw" {
+                          java_path = first.clone();
+                      }
+                  }
+              }
+
+              if java_path.is_empty() || java_path == "java" || java_path == "javaw" {
+                  if let Ok(j_installed) = install_java_25() {
+                      java_path = j_installed;
+                  } else {
                       java_path = "javaw".to_string();
                   }
               }
@@ -233,12 +259,13 @@ jobs:
                   }
               }
 
+              // 2. Dọn dẹp mod gây lỗi phiên bản / thiếu Java 22+ khi bật chế độ chống crash
               let auto_clean_mods = payload.get("autoCleanMods").and_then(|v| v.as_bool()).unwrap_or(true);
               if auto_clean_mods {
                   if let Ok(entries) = fs::read_dir(&mods_dir) {
                       for entry in entries.flatten() {
                           let fname = entry.file_name().to_string_lossy().to_lowercase();
-                          if fname.contains("noisium") || fname.contains("1.21.6") {
+                          if fname.contains("noisium") || fname.contains("1.21.6") || fname.contains("c2me") {
                               let _ = fs::remove_file(entry.path());
                           }
                       }
@@ -267,45 +294,15 @@ jobs:
                   }
               }
 
-              let version = payload.get("version").and_then(|v| v.as_str()).unwrap_or("1.21.11");
-              let version_jar = client_dir.join("versions").join(version).join(format!("{}.jar", version));
+              let version = payload.get("version")
+                  .and_then(|v| v.as_str())
+                  .unwrap_or("1.21.11");
+
+              let version_dir = client_dir.join("versions").join(version);
+              let version_jar = version_dir.join(format!("{}.jar", version));
+              let natives_dir = version_dir.join("natives");
+
               if !version_jar.exists() {
-                  return Err(format!("Chưa tìm thấy tệp Minecraft {} trong .opsidian-client!", version));
-              }
-
-              let ram_gb = payload.get("ramGb").and_then(|v| v.as_u64()).unwrap_or(2);
-              let min_ram = if ram_gb <= 2 { 1 } else { 2 };
-
-              Command::new(&java_path)
-                  .arg(format!("-Xms{}G", min_ram))
-                  .arg(format!("-Xmx{}G", ram_gb))
-                  .arg("-XX:+UseG1GC")
-                  .arg("-XX:+ParallelRefProcEnabled")
-                  .arg("-XX:MaxGCPauseMillis=200")
-                  .arg("-XX:+UnlockExperimentalVMOptions")
-                  .arg("-XX:+DisableExplicitGC")
-                  .arg("-XX:G1NewSizePercent=30")
-                  .arg("-XX:G1MaxNewSizePercent=40")
-                  .arg("-XX:G1HeapRegionSize=8M")
-                  .arg("-XX:G1ReservePercent=20")
-                  .arg("-XX:+PerfDisableSharedMem")
-                  .arg("-jar")
-                  .arg(&version_jar)
-                  .current_dir(&client_dir)
-                  .creation_flags(CREATE_NO_WINDOW)
-                  .spawn()
-                  .map_err(|e| format!("Lỗi khởi chạy Java: {}", e))?;
-
-              Ok(format!("Đang khởi động Minecraft {} ({}GB RAM)...", version, ram_gb))
-          }
-
-          #[cfg_attr(mobile, tauri::mobile_entry_point)]
-          pub fn run() {
-              tauri::Builder::default()
-                  .invoke_handler(tauri::generate_handler![detect_java, install_java_25, open_minecraft_dir, launch_minecraft])
-                  .run(tauri::generate_context!())
-                  .expect("error while running tauri application");
-          }
           '@
           Set-Content -Path "src-tauri/src/lib.rs" -Value $rustCode -Encoding UTF8
 
