@@ -263,6 +263,7 @@ export const FPS_OPTIMIZATION_MODS = [
   { slug: 'rrls', title: 'Remove Reloading Screen', role: 'Nạp tài nguyên nền, không đóng băng màn hình' },
   { slug: 'fastquit', title: 'FastQuit', role: 'Thoát thế giới ngay lập tức không chờ lưu lâu' },
   { slug: 'language-reload', title: 'Language Reload', role: 'Chuyển ngôn ngữ tức thì và tiết kiệm bộ nhớ' },
+  { slug: 'c2me-fabric', title: 'C2ME (Concurrent Chunk Engine)', role: 'Tăng tốc sinh và tải chunk đa luồng cho Fabric 1.21.11 (yêu cầu Java 22+/25)' },
 ];
 
 export const JVM_PRESETS: Record<
@@ -602,7 +603,7 @@ export const OPSIDIAN_DATA_PATH_LABEL = '%appdata%\\.opsidian-client';
 export const DEFAULT_JAVA_SETTINGS: JavaSettings = {
   username: 'OpsidianUser',
   javaPath: 'java',
-  javaTarget: '21',
+  javaTarget: '25',
   ramMb: 4096,
   minRamMb: 2048,
   resolutionWidth: 1280,
@@ -615,6 +616,8 @@ export const DEFAULT_JAVA_SETTINGS: JavaSettings = {
   swordSoundEnabled: true,
   swordSkin: 'opsidian',
   mcUiTheme: 'obsidian_emerald',
+  autoCleanMods: true,
+  inGameNotifications: true,
 };
 
 export const MC_UI_THEMES: Record<
@@ -1112,17 +1115,38 @@ export function getResolvedJvmArgs(
   return Array.from(args);
 }
 
-export function getSuggestedJavaTarget(mcVersion: string): '21' | '17' | '8' {
-  const match = mcVersion.match(/^1\.(\d+)/);
-  if (!match) return '21';
+export function getRequiredJavaVersion(
+  mcVersion: string,
+  mods?: ReadonlyArray<{ slug?: string; projectId?: string; fileName?: string; enabled?: boolean }>
+): number {
+  const hasC2me = Boolean(
+    mods?.some((m) => {
+      if (m.enabled === false) return false;
+      const hay = `${m.slug || ''} ${m.projectId || ''} ${m.fileName || ''}`.toLowerCase();
+      return hay.includes('c2me');
+    })
+  );
+  const v = mcVersion.trim();
+  if (/^26(\.|$)/.test(v) || /^25w/.test(v)) return 25;
+  const match = v.match(/^1\.(\d+)/);
+  if (!match) return hasC2me ? 25 : 21;
   const minor = Number(match[1]);
-  if (minor >= 21) return '21';
+  if (minor >= 21) return 25;
+  if (hasC2me) return 25;
   if (minor === 20) {
-    const patchMatch = mcVersion.match(/^1\.20\.(\d+)/);
-    if (patchMatch && Number(patchMatch[1]) >= 5) return '21';
-    return '17';
+    const patchMatch = v.match(/^1\.20\.(\d+)/);
+    if (patchMatch && Number(patchMatch[1]) >= 5) return 21;
+    return 17;
   }
-  if (minor >= 17) return '17';
+  if (minor >= 17) return 17;
+  return 8;
+}
+
+export function getSuggestedJavaTarget(mcVersion: string): '25' | '21' | '17' | '8' {
+  const req = getRequiredJavaVersion(mcVersion);
+  if (req >= 25) return '25';
+  if (req >= 21) return '21';
+  if (req >= 17) return '17';
   return '8';
 }
 

@@ -30,6 +30,7 @@ export function loadInstances(): MinecraftInstance[] {
     if (!raw) return DEFAULT_INSTANCES;
     const parsed = JSON.parse(raw) as unknown;
     if (!Array.isArray(parsed) || parsed.length === 0) return DEFAULT_INSTANCES;
+    const autoCleanEnabled = loadJavaSettings().autoCleanMods !== false;
     const migrated = (parsed as MinecraftInstance[]).map((inst) => {
       let nextVersion = inst.mcVersion;
       if (inst.id === 'ops-1214-fabric' && inst.mcVersion === '1.21.4') nextVersion = '1.21.11';
@@ -43,10 +44,10 @@ export function loadInstances(): MinecraftInstance[] {
         inst.id === 'ops-1214-fabric' ||
         inst.description.includes('Sodium + Lithium + FerriteCore') ||
         /lunar|badlion/i.test(inst.description);
-      const cleanedMods = sanitizeInstanceModsForCompat(
-        Array.isArray(inst.mods) ? inst.mods : [],
-        nextVersion
-      ).mods;
+      const rawMods = Array.isArray(inst.mods) ? inst.mods : [];
+      const cleanedMods = autoCleanEnabled
+        ? sanitizeInstanceModsForCompat(rawMods, nextVersion).mods
+        : rawMods;
       return {
         ...inst,
         mcVersion: nextVersion,

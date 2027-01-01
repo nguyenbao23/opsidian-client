@@ -19,7 +19,7 @@ interface CrashAnalyzerModalProps {
   open: boolean;
   activeInstance: MinecraftInstance;
   onClose: () => void;
-  onFixJavaTarget: (javaTarget: '21' | '17' | '8') => void;
+  onFixJavaTarget: (javaTarget: '25' | '21' | '17' | '8') => void;
   onBumpRam: (nextRamMb: number) => void;
   onInstallMod: (instanceId: string, mod: InstalledMod) => void;
 }

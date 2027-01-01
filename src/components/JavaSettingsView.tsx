@@ -7,6 +7,8 @@ import {
   Loader2,
   RotateCcw,
   Search,
+  Bell,
+  ShieldCheck,
   Sparkles,
   Sword,
   Upload,
@@ -28,8 +30,10 @@ import {
 } from '../lib/constants';
 import {
   detectJavaInstallations,
+  installJavaRuntimeViaTauri,
   isTauriRuntime,
   openMinecraftDir,
+  subscribeLaunchProgress,
   tauriInvoke,
   type DetectedJavaEntry,
 } from '../lib/tauriBridge';
@@ -71,6 +75,8 @@ export function JavaSettingsView({
   const [isSlashing, setIsSlashing] = useState(false);
   const [backupMsg, setBackupMsg] = useState('');
   const [detectingJava, setDetectingJava] = useState(false);
+  const [installingJava25, setInstallingJava25] = useState(false);
+  const [javaInstallPct, setJavaInstallPct] = useState(0);
   const [detectedJavas, setDetectedJavas] = useState<DetectedJavaEntry[]>([]);
   const [javaMsg, setJavaMsg] = useState('');
   const [javaErr, setJavaErr] = useState('');
@@ -106,10 +112,15 @@ export function JavaSettingsView({
         );
       } else {
         const first = list[0];
-        const nextTarget: '21' | '17' | '8' =
-          Number(first.version) >= 21 ? '21' : Number(first.version) >= 17 ? '17' : '8';
+        const vNum = Number(first.version);
+        const nextTarget: '25' | '21' | '17' | '8' =
+          vNum >= 25 ? '25' : vNum >= 21 ? '21' : vNum >= 17 ? '17' : '8';
         onChange({ ...settings, javaPath: first.path, javaTarget: nextTarget });
-        setJavaMsg(`Đã tìm thấy ${list.length} bản Java trên máy và tự chọn: Java ${first.version}.`);
+        setJavaMsg(
+          `Đã tìm thấy ${list.length} bản Java và ưu tiên chọn: Java ${first.version}${
+            first.isInternal ? ' (Runtime nội bộ)' : ''
+          }.`
+        );
       }
     } catch (err) {
       setJavaErr(
@@ -119,6 +130,54 @@ export function JavaSettingsView({
       );
     } finally {
       setDetectingJava(false);
+    }
+  };
+
+  const handleInstallJava25 = async () => {
+    setInstallingJava25(true);
+    setJavaInstallPct(5);
+    setJavaErr('');
+    setJavaMsg('Đang kết nối Adoptium để tải Java 25 Runtime độc lập vào %appdata%\\.opsidian-client\\runtime...');
+    if (!isTauriRuntime()) {
+      setInstallingJava25(false);
+      setJavaInstallPct(0);
+      setJavaMsg('');
+      setJavaErr(
+        'Tính năng tự tải và giải nén Java 25 Runtime độc lập chỉ hoạt động trên bản desktop Windows (.exe). Khi bấm PLAY trên ứng dụng .exe, hệ thống sẽ tự tải nếu máy chưa có Java 22+.'
+      );
+      return;
+    }
+    let unlisten: (() => void) | null = null;
+    try {
+      unlisten = await subscribeLaunchProgress((evt) => {
+        if ((evt.stage || '').toLowerCase().includes('runtime')) {
+          if (typeof evt.progress === 'number') setJavaInstallPct(evt.progress);
+          if (evt.message) setJavaMsg(evt.message);
+        }
+      });
+      const installed = await installJavaRuntimeViaTauri(25);
+      setJavaInstallPct(100);
+      if (installed.path) {
+        const vNum = Number(installed.version) || 25;
+        const nextTarget: '25' | '21' | '17' | '8' = vNum >= 25 ? '25' : vNum >= 21 ? '21' : '17';
+        onChange({ ...settings, javaPath: installed.path, javaTarget: nextTarget });
+        setDetectedJavas((prev) => [
+          installed,
+          ...prev.filter((item) => item.path !== installed.path),
+        ]);
+      }
+      setJavaMsg(
+        `Đã cài đặt Java ${installed.version} Runtime độc lập tại %appdata%\\.opsidian-client\\runtime và đặt làm mặc định.`
+      );
+    } catch (err) {
+      setJavaErr(
+        err instanceof Error
+          ? err.message
+          : 'Không thể tải Java 25 Runtime tự động. Vui lòng kiểm tra kết nối mạng.'
+      );
+    } finally {
+      if (unlisten) unlisten();
+      setInstallingJava25(false);
     }
   };
 
@@ -197,6 +256,94 @@ export function JavaSettingsView({
           <span>Khôi phục mặc định</span>
         </button>
       </div>
+
+      {/* Anti-Crash Mod Guard & In-Game Notifications Toggles */}
+      <section className="rounded-xl border border-[#202831] bg-[#0f1317] p-6 space-y-4">
+        <div className="flex items-center gap-2.5">
+          <ShieldCheck className="h-4.5 w-4.5 text-emerald-400" />
+          <div>
+            <h2 className="font-display text-base font-semibold text-[#f0f4f3]">
+              Chống crash mod &amp; Thông báo trong game
+            </h2>
+            <p className="text-xs text-[#7f9499]">
+              Hai công tắc độc lập giúp kiểm soát việc tự động sửa mod và thông báo nổi bên trong game.
+            </p>
+          </div>
+        </div>
+
+        <div className="grid grid-cols-1 md:grid-cols-2 gap-3">
+          <div className="flex items-start justify-between gap-4 rounded-xl border border-[#1d252f] bg-[#0b0e12] p-4">
+            <div className="space-y-1 min-w-0">
+              <div className="flex items-center gap-2 text-sm font-semibold text-[#f0f4f3]">
+                <ShieldCheck className="h-4 w-4 text-emerald-400 shrink-0" />
+                <span>Tự động tải &amp; dọn dẹp mod chống crash</span>
+              </div>
+              <p className="text-xs text-[#879ba0] leading-relaxed">
+                {settings.autoCleanMods !== false
+                  ? 'Đang BẬT: Trước khi bấm PLAY sẽ tự tải thư viện thiếu (cloth-config, forge-config-api-port) và dọn mod sai phiên bản như noisium 1.21.6 trên hồ sơ 1.21.11.'
+                  : 'Đang TẮT: Giữ nguyên toàn bộ thư mục mods hiện có, không tự tải thêm hay xóa bớt bất kỳ mod nào.'}
+              </p>
+            </div>
+            <button
+              type="button"
+              role="switch"
+              aria-checked={settings.autoCleanMods !== false}
+              aria-label="Tự động tải và dọn dẹp mod chống crash"
+              onClick={() =>
+                onChange({ ...settings, autoCleanMods: settings.autoCleanMods === false })
+              }
+              className={`relative inline-flex h-6 w-11 shrink-0 cursor-pointer items-center rounded-full border transition-colors ${
+                settings.autoCleanMods !== false
+                  ? 'border-emerald-400/60 bg-emerald-500'
+                  : 'border-[#33414f] bg-[#1a222b]'
+              }`}
+            >
+              <span
+                className={`inline-block h-4.5 w-4.5 transform rounded-full bg-white shadow transition-transform ${
+                  settings.autoCleanMods !== false ? 'translate-x-5' : 'translate-x-0.5'
+                }`}
+              />
+            </button>
+          </div>
+
+          <div className="flex items-start justify-between gap-4 rounded-xl border border-[#1d252f] bg-[#0b0e12] p-4">
+            <div className="space-y-1 min-w-0">
+              <div className="flex items-center gap-2 text-sm font-semibold text-[#f0f4f3]">
+                <Bell className="h-4 w-4 text-violet-400 shrink-0" />
+                <span>Thông báo trạng thái &amp; cảnh báo trong game</span>
+              </div>
+              <p className="text-xs text-[#879ba0] leading-relaxed">
+                {settings.inGameNotifications !== false
+                  ? 'Đang BẬT: Hiển thị lớp phủ thông báo góc màn hình khi mở Opsidian Client, vừa sửa/dọn mod, báo FPS/RAM tối ưu hoặc cảnh báo sớm xung đột.'
+                  : 'Đang TẮT: Ẩn toàn bộ thông báo nổi bên trong giao diện game.'}
+              </p>
+            </div>
+            <button
+              type="button"
+              role="switch"
+              aria-checked={settings.inGameNotifications !== false}
+              aria-label="Thông báo trạng thái và cảnh báo trong game"
+              onClick={() =>
+                onChange({
+                  ...settings,
+                  inGameNotifications: settings.inGameNotifications === false,
+                })
+              }
+              className={`relative inline-flex h-6 w-11 shrink-0 cursor-pointer items-center rounded-full border transition-colors ${
+                settings.inGameNotifications !== false
+                  ? 'border-violet-400/60 bg-violet-500'
+                  : 'border-[#33414f] bg-[#1a222b]'
+              }`}
+            >
+              <span
+                className={`inline-block h-4.5 w-4.5 transform rounded-full bg-white shadow transition-transform ${
+                  settings.inGameNotifications !== false ? 'translate-x-5' : 'translate-x-0.5'
+                }`}
+              />
+            </button>
+          </div>
+        </div>
+      </section>
 
       {/* Sword Cursor Preferences */}
       <section className="rounded-xl border border-[#202831] bg-[#0f1317] p-6 space-y-4">
@@ -337,7 +484,7 @@ export function JavaSettingsView({
             <button
               type="button"
               onClick={handleDetectJava}
-              disabled={detectingJava}
+              disabled={detectingJava || installingJava25}
               className="inline-flex items-center gap-1.5 rounded-lg border border-emerald-500/45 bg-emerald-500/12 hover:bg-emerald-500/22 disabled:opacity-60 px-3 py-1.5 text-xs font-semibold text-emerald-300 transition-colors whitespace-nowrap"
             >
               {detectingJava ? (
@@ -345,7 +492,24 @@ export function JavaSettingsView({
               ) : (
                 <Search className="h-3.5 w-3.5" />
               )}
-              <span>Tự động tìm Java trên máy</span>
+              <span>Tự động tìm Java</span>
+            </button>
+            <button
+              type="button"
+              onClick={handleInstallJava25}
+              disabled={installingJava25 || detectingJava}
+              className="inline-flex items-center gap-1.5 rounded-lg border border-violet-500/50 bg-violet-500/15 hover:bg-violet-500/25 disabled:opacity-60 px-3 py-1.5 text-xs font-semibold text-violet-200 transition-colors whitespace-nowrap"
+            >
+              {installingJava25 ? (
+                <Loader2 className="h-3.5 w-3.5 animate-spin" />
+              ) : (
+                <Download className="h-3.5 w-3.5" />
+              )}
+              <span>
+                {installingJava25
+                  ? `Đang tải Java 25 (${javaInstallPct}%)...`
+                  : 'Tự động tải Java 25 (Khuyên dùng cho 1.21.11)'}
+              </span>
             </button>
             <button
               type="button"
@@ -388,12 +552,12 @@ export function JavaSettingsView({
               <span className="text-[#7e9297]">Khuyến nghị: Java {suggestedJava}</span>
             </div>
             <div className="inline-flex items-center p-1 rounded-lg bg-[#090c10] border border-[#202934] w-fit">
-              {(['21', '17', '8'] as const).map((ver) => (
+              {(['25', '21', '17', '8'] as const).map((ver) => (
                 <button
                   key={ver}
                   type="button"
                   onClick={() => onChange({ ...settings, javaTarget: ver })}
-                  className={`px-4 py-1.5 rounded-md text-xs font-mono font-medium transition-colors tabular-nums ${
+                  className={`px-3.5 py-1.5 rounded-md text-xs font-mono font-medium transition-colors tabular-nums ${
                     settings.javaTarget === ver
                       ? 'bg-emerald-500 text-[#061510]'
                       : 'text-[#9ab0b3] hover:text-white'
@@ -430,8 +594,9 @@ export function JavaSettingsView({
                     key={jdk.path}
                     type="button"
                     onClick={() => {
-                      const nextTarget: '21' | '17' | '8' =
-                        Number(jdk.version) >= 21 ? '21' : Number(jdk.version) >= 17 ? '17' : '8';
+                      const vNum = Number(jdk.version);
+                      const nextTarget: '25' | '21' | '17' | '8' =
+                        vNum >= 25 ? '25' : vNum >= 21 ? '21' : vNum >= 17 ? '17' : '8';
                       onChange({ ...settings, javaPath: jdk.path, javaTarget: nextTarget });
                     }}
                     className={`rounded-lg border px-3 py-1.5 text-left text-xs transition-colors ${
@@ -441,6 +606,9 @@ export function JavaSettingsView({
                     }`}
                   >
                     <span className="font-semibold">Java {jdk.version}</span>
+                    {jdk.isInternal ? (
+                      <span className="ml-1.5 text-[10px] font-semibold text-violet-300">· Nội bộ</span>
+                    ) : null}
                     {jdk.vendor ? <span className="text-[#889ea4]"> · {jdk.vendor}</span> : null}
                     <span className="block font-mono text-[10px] text-[#788e94] truncate max-w-[320px]">
                       {jdk.path}

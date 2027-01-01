@@ -13,10 +13,12 @@ import {
   Palette,
   Play,
   ShieldAlert,
+  ShieldCheck,
   SlidersHorizontal,
   Sparkles,
   User,
   Wifi,
+  X,
 } from 'lucide-react';
 import type {
   ClientModule,
@@ -46,6 +48,10 @@ interface VanillaGameUIViewProps {
   onNavigate: (view: NavView) => void;
   onOpenDownloadPage: () => void;
   onOpenCrashAnalyzer: () => void;
+  inGameNotifications?: boolean;
+  autoCleanMods?: boolean;
+  onToggleInGameNotifications?: (enabled: boolean) => void;
+  onToggleAutoCleanMods?: (enabled: boolean) => void;
 }
 
 type ScreenMode =
@@ -81,10 +87,15 @@ export function VanillaGameUIView({
   onNavigate,
   onOpenDownloadPage,
   onOpenCrashAnalyzer,
+  inGameNotifications = true,
+  autoCleanMods = true,
+  onToggleInGameNotifications,
+  onToggleAutoCleanMods,
 }: VanillaGameUIViewProps) {
   const [screen, setScreen] = useState<ScreenMode>('pause');
   const [joiningServer, setJoiningServer] = useState<string | null>(null);
   const [notice, setNotice] = useState('');
+  const [hudToastDismissed, setHudToastDismissed] = useState(false);
   const [lanMode, setLanMode] = useState<'Survival' | 'Creative' | 'Adventure' | 'Spectator'>('Survival');
   const [lanCheats, setLanCheats] = useState(false);
 
@@ -248,9 +259,55 @@ export function VanillaGameUIView({
         )}
 
         {/* Transient In-Game Notice */}
-        {notice && (
+        {inGameNotifications && notice && (
           <div className="relative z-20 mx-auto mt-3 rounded-lg border border-emerald-400/45 bg-[#091513]/95 backdrop-blur px-4 py-2 text-xs font-medium text-emerald-200 animate-ops-modal">
             {notice}
+          </div>
+        )}
+
+        {/* Corner In-Game Toast / HUD Overlay */}
+        {inGameNotifications && !hudToastDismissed && (
+          <div
+            className="absolute top-16 right-4 sm:right-6 z-20 w-[260px] sm:w-[290px] rounded-xl border p-3 backdrop-blur-md shadow-xl animate-ops-enter"
+            style={{ background: theme.panelBg, borderColor: theme.border }}
+          >
+            <div className="flex items-start justify-between gap-2">
+              <div className="flex items-center gap-2 min-w-0">
+                <ShieldCheck className="h-4 w-4 shrink-0" style={{ color: theme.accent }} />
+                <div className="text-[11px] font-bold text-white truncate">
+                  Opsidian HUD · Sẵn sàng
+                </div>
+              </div>
+              <button
+                type="button"
+                onClick={() => setHudToastDismissed(true)}
+                className="text-white/50 hover:text-white transition-colors"
+                aria-label="Ẩn thông báo HUD"
+              >
+                <X className="h-3.5 w-3.5" />
+              </button>
+            </div>
+            <div className="mt-1.5 space-y-1 text-[10px] text-white/80 leading-relaxed">
+              <div>
+                MC <span className="font-mono font-semibold text-white">{activeInstance.mcVersion}</span> · RAM{' '}
+                <span className="font-mono font-semibold text-emerald-300">
+                  {(activeInstance.ramMb / 1024).toFixed(1)} GB
+                </span>{' '}
+                · {activeInstance.mods.filter((m) => m.enabled).length} mod
+              </div>
+              <div className="text-white/65">
+                {autoCleanMods
+                  ? 'Chống crash BẬT · Đã lọc noisium & kiểm tra thư viện.'
+                  : 'Chống crash TẮT · Giữ nguyên thư mục mods hiện tại.'}
+              </div>
+              {activeInstance.mods.some(
+                (m) => m.enabled && `${m.slug} ${m.fileName}`.toLowerCase().includes('noisium')
+              ) && (
+                <div className="text-amber-300 font-medium">
+                  Cảnh báo sớm: phát hiện Noisium có thể lệch phiên bản 1.21.11.
+                </div>
+              )}
+            </div>
           </div>
         )}
 
@@ -845,7 +902,31 @@ export function VanillaGameUIView({
 
         {/* Bottom Bar */}
         <div className="relative z-10 flex flex-wrap items-center justify-between gap-2 text-[11px] text-white/75">
-          <span>Opsidian Client · {theme.label} · {currentLangObj.nativeName}</span>
+          <div className="flex flex-wrap items-center gap-3">
+            <span>Opsidian Client · {theme.label} · {currentLangObj.nativeName}</span>
+            {onToggleAutoCleanMods && (
+              <button
+                type="button"
+                onClick={() => onToggleAutoCleanMods(!autoCleanMods)}
+                className="underline decoration-dotted hover:text-white transition-colors"
+              >
+                Chống crash: {autoCleanMods ? 'BẬT' : 'TẮT'}
+              </button>
+            )}
+            {onToggleInGameNotifications && (
+              <button
+                type="button"
+                onClick={() => {
+                  const next = !inGameNotifications;
+                  if (next) setHudToastDismissed(false);
+                  onToggleInGameNotifications(next);
+                }}
+                className="underline decoration-dotted hover:text-white transition-colors"
+              >
+                Thông báo game: {inGameNotifications ? 'BẬT' : 'TẮT'}
+              </button>
+            )}
+          </div>
           <span>{t.mc.footerHint}</span>
         </div>
       </section>

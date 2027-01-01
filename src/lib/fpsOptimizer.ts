@@ -71,18 +71,6 @@ export function isIncompatibleFabricMod(mod: InstalledMod, mcVersion: string): b
   const fileName = (mod.fileName || '').toLowerCase();
   const ver = (mod.versionNumber || '').toLowerCase();
 
-  // C2ME requires Java 22+ (c2me-opts-natives-math crashes on Java 21)
-  if (
-    slug === 'c2me-fabric' ||
-    slug === 'c2me' ||
-    slug.startsWith('c2me-') ||
-    fileName.startsWith('c2me-') ||
-    fileName.includes('c2me-fabric') ||
-    title.includes('c2me')
-  ) {
-    return true;
-  }
-
   // Noisium has no official 1.21.11 build (2.7.0+mc1.21.6 crashes Fabric 1.21.11)
   const isNoisium =
     slug === 'noisium' || fileName.includes('noisium') || title.includes('noisium');

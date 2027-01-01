@@ -23,15 +23,20 @@ export interface TauriLaunchPayload {
     enabled: boolean;
   }>;
   activeModules: string[];
+  autoInstallJava?: boolean;
+  requiredJavaVersion?: number;
+  autoCleanMods?: boolean;
+  inGameNotifications?: boolean;
 }
 
 export interface DetectedJavaEntry {
   path: string;
   version: string;
   vendor?: string;
+  isInternal?: boolean;
 }
 
-export type LaunchStageKey = 'manifest' | 'assets' | 'loader' | 'java' | 'done' | 'error';
+export type LaunchStageKey = 'runtime' | 'manifest' | 'assets' | 'loader' | 'java' | 'done' | 'error';
 
 export interface LaunchState {
   active: boolean;
@@ -128,7 +133,13 @@ export function buildTauriLaunchPayload(
   modules: ClientModule[],
   gameDir = '.opsidian-client',
   quickPlayServer?: string,
-  minRamMb?: number
+  minRamMb?: number,
+  options?: {
+    autoInstallJava?: boolean;
+    requiredJavaVersion?: number;
+    autoCleanMods?: boolean;
+    inGameNotifications?: boolean;
+  }
 ): TauriLaunchPayload {
   const targetLoader = instance.loader === 'vanilla' ? 'fabric' : instance.loader;
   const normalizedDir =
@@ -166,6 +177,10 @@ export function buildTauriLaunchPayload(
         enabled: m.enabled,
       })),
     activeModules: modules.filter((m) => m.enabled).map((m) => m.id),
+    autoInstallJava: options?.autoInstallJava ?? true,
+    requiredJavaVersion: options?.requiredJavaVersion,
+    autoCleanMods: options?.autoCleanMods ?? true,
+    inGameNotifications: options?.inGameNotifications ?? true,
   };
 }
 
@@ -270,11 +285,27 @@ export async function detectJavaInstallations(): Promise<DetectedJavaEntry[]> {
           path,
           version: String(rec.version || 'unknown'),
           vendor: typeof rec.vendor === 'string' ? rec.vendor : undefined,
+          isInternal: Boolean(rec.isInternal || rec.is_internal || /opsidian-client[\\/]+runtime/i.test(path)),
         };
       }
       return null;
     })
     .filter((entry): entry is DetectedJavaEntry => entry !== null);
+}
+
+export async function installJavaRuntimeViaTauri(
+  majorVersion = 25
+): Promise<DetectedJavaEntry> {
+  const rec = await tauriInvoke<Record<string, unknown>>('install_java_runtime', {
+    majorVersion,
+  });
+  const path = typeof rec?.path === 'string' ? rec.path : '';
+  return {
+    path,
+    version: String(rec?.version || majorVersion),
+    vendor: typeof rec?.vendor === 'string' ? rec.vendor : 'Opsidian Runtime (Temurin)',
+    isInternal: true,
+  };
 }
 
 export interface MsDeviceCodeStart {

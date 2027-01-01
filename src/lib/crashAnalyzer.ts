@@ -6,7 +6,7 @@ export interface CrashDiagnosis {
   suggestion: string;
   actionType?: 'fix_java' | 'bump_ram' | 'install_mod';
   actionLabel?: string;
-  targetJava?: '21' | '17' | '8';
+  targetJava?: '25' | '21' | '17' | '8';
   modSlug?: string;
   modTitle?: string;
 }

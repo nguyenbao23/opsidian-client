@@ -13,7 +13,7 @@ export interface ModHealthIssue {
   actionLabel?: string;
   modSlug?: string;
   modTitle?: string;
-  targetJava?: '21' | '17' | '8';
+  targetJava?: '25' | '21' | '17' | '8';
 }
 
 export function analyzeInstanceHealth(

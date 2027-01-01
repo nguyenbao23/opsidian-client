@@ -17,7 +17,7 @@ interface LaunchProgressBarProps {
   onDismiss: () => void;
 }
 
-const STAGE_ORDER: LaunchStageKey[] = ['manifest', 'assets', 'loader', 'java'];
+const STAGE_ORDER: LaunchStageKey[] = ['runtime', 'manifest', 'assets', 'loader', 'java'];
 
 export function LaunchProgressBar({
   state,
@@ -29,16 +29,23 @@ export function LaunchProgressBar({
   if (!state.active && !state.error && state.stage !== 'done') return null;
 
   const loaderLabel = state.loaderLabel || 'Fabric';
+  const isInstallingRuntime = state.stage === 'runtime';
   const steps: Array<{ key: LaunchStageKey; label: string }> = [
+    ...(isInstallingRuntime
+      ? [{ key: 'runtime' as LaunchStageKey, label: 'Tải Java 25 Runtime' }]
+      : []),
     { key: 'manifest', label: 'Tải manifest từ Mojang' },
     { key: 'assets', label: 'Tải thư viện & tài nguyên' },
     { key: 'loader', label: `Cài ${loaderLabel} Loader` },
     { key: 'java', label: 'Tải mod & Khởi động Java' },
   ];
 
+  const activeOrder = steps.map((s) => s.key);
   const currentIdx =
     state.stage === 'done'
-      ? STAGE_ORDER.length
+      ? activeOrder.length
+      : activeOrder.indexOf(state.stage) >= 0
+      ? activeOrder.indexOf(state.stage)
       : STAGE_ORDER.indexOf(state.stage);
 
   const isError = state.stage === 'error' || Boolean(state.error);
@@ -69,6 +76,8 @@ export function LaunchProgressBar({
                 ? 'Không thể khởi chạy Minecraft thật'
                 : isDone
                 ? `Đã mở Minecraft ${state.instanceName || ''}`
+                : isInstallingRuntime
+                ? 'Đang tải và giải nén Java 25 Runtime độc lập...'
                 : `Đang chuẩn bị vào game${state.instanceName ? ` (${state.instanceName})` : ''}...`}
             </div>
             <div
@@ -101,7 +110,11 @@ export function LaunchProgressBar({
             />
           </div>
 
-          <div className="grid grid-cols-2 sm:grid-cols-4 gap-2">
+          <div
+            className={`grid grid-cols-2 gap-2 ${
+              steps.length >= 5 ? 'sm:grid-cols-5' : 'sm:grid-cols-4'
+            }`}
+          >
             {steps.map((step, idx) => {
               const completed = isDone || currentIdx > idx;
               const running = !isDone && currentIdx === idx;

@@ -198,7 +198,7 @@ export interface FpsConfig {
 export interface JavaSettings {
   username: string;
   javaPath: string;
-  javaTarget: '21' | '17' | '8';
+  javaTarget: '25' | '21' | '17' | '8';
   ramMb: number;
   minRamMb: number;
   resolutionWidth: number;
@@ -211,6 +211,8 @@ export interface JavaSettings {
   swordSoundEnabled: boolean;
   swordSkin: SwordSkin;
   mcUiTheme: McUiTheme;
+  autoCleanMods: boolean;
+  inGameNotifications: boolean;
 }
 
 export interface CatalogItem {

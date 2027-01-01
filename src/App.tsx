@@ -23,6 +23,7 @@ import {
   FALLBACK_MC_VERSIONS,
   filterLatestPerMajor,
   findNewerPatchInSeries,
+  getRequiredJavaVersion,
   getResolvedJvmArgs,
   GITHUB_REPO_URL,
   LOADER_LABELS,
@@ -421,7 +422,9 @@ export default function App() {
     try {
       unlisten = await subscribeLaunchProgress((evt) => {
         const rawStage = (evt.stage || '').toLowerCase();
-        const nextStage: LaunchStageKey = rawStage.includes('java')
+        const nextStage: LaunchStageKey = rawStage.includes('runtime')
+          ? 'runtime'
+          : rawStage.includes('java')
           ? 'java'
           : rawStage.includes('fabric') || rawStage.includes('loader')
           ? 'loader'
@@ -437,70 +440,81 @@ export default function App() {
         }));
       });
 
-      // Auto-repair profile mods before launching: remove noisium/c2me & install missing cloth-config / forge-config-api-port
-      const { mods: cleanedMods, removedTitles } = sanitizeInstanceModsForCompat(
-        target.mods,
-        target.mcVersion
-      );
-      let launchMods: InstalledMod[] = [...cleanedMods];
+      const autoCleanEnabled = javaSettings.autoCleanMods !== false;
+      const inGameNotifyEnabled = javaSettings.inGameNotifications !== false;
+      let launchMods: InstalledMod[] = [...target.mods];
+      let removedTitles: string[] = [];
       const addedDeps: string[] = [];
 
-      if (loaderKey === 'fabric') {
-        const presentKeys = new Set(
-          launchMods
-            .filter((m) => m.enabled)
-            .flatMap((m) => [
-              (m.slug || '').toLowerCase(),
-              (m.projectId || '').toLowerCase(),
-              (m.fileName || '').toLowerCase(),
-            ])
-        );
-        const hasModKey = (slug: string) => {
-          const compact = slug.replace(/-/g, '');
-          for (const k of presentKeys) {
-            if (k === slug || k.includes(slug) || k.includes(compact)) return true;
-          }
-          return false;
-        };
-        const neededDeps = new Map<string, string>();
-        for (const mod of launchMods) {
-          if (!mod.enabled) continue;
-          const slug = (mod.slug || mod.projectId || '').toLowerCase();
-          const deps = MOD_DEPENDENCY_MAP[slug];
-          if (deps) {
-            for (const dep of deps) {
-              if (!hasModKey(dep.slug)) {
-                neededDeps.set(dep.slug, dep.title);
+      // Auto-repair profile mods ONLY when toggle "Tự động tải & dọn dẹp mod chống crash" is ON
+      if (autoCleanEnabled) {
+        const cleaned = sanitizeInstanceModsForCompat(target.mods, target.mcVersion);
+        launchMods = [...cleaned.mods];
+        removedTitles = cleaned.removedTitles;
+
+        if (loaderKey === 'fabric') {
+          const presentKeys = new Set(
+            launchMods
+              .filter((m) => m.enabled)
+              .flatMap((m) => [
+                (m.slug || '').toLowerCase(),
+                (m.projectId || '').toLowerCase(),
+                (m.fileName || '').toLowerCase(),
+              ])
+          );
+          const hasModKey = (slug: string) => {
+            const compact = slug.replace(/-/g, '');
+            for (const k of presentKeys) {
+              if (k === slug || k.includes(slug) || k.includes(compact)) return true;
+            }
+            return false;
+          };
+          const neededDeps = new Map<string, string>();
+          for (const mod of launchMods) {
+            if (!mod.enabled) continue;
+            const slug = (mod.slug || mod.projectId || '').toLowerCase();
+            const deps = MOD_DEPENDENCY_MAP[slug];
+            if (deps) {
+              for (const dep of deps) {
+                if (!hasModKey(dep.slug)) {
+                  neededDeps.set(dep.slug, dep.title);
+                }
               }
             }
           }
-        }
-        for (const [depSlug, depTitle] of neededDeps.entries()) {
-          setLaunchState((prev) => ({
-            ...prev,
-            stage: 'loader',
-            progress: 72,
-            message: `Đang tự động bổ sung thư viện bắt buộc ${depTitle} cho MC ${target.mcVersion}...`,
-          }));
-          try {
-            const resolved = await resolveModrinthModBySlug(depSlug, target.mcVersion, 'fabric');
-            if (resolved) {
-              const depMod = buildInstalledFpsMod(depSlug, depTitle, resolved.version);
-              launchMods.push(depMod);
-              presentKeys.add(depSlug);
-              presentKeys.add(depMod.fileName.toLowerCase());
-              addedDeps.push(depTitle);
+          for (const [depSlug, depTitle] of neededDeps.entries()) {
+            setLaunchState((prev) => ({
+              ...prev,
+              stage: 'loader',
+              progress: 72,
+              message: `Đang tự động bổ sung thư viện bắt buộc ${depTitle} cho MC ${target.mcVersion}...`,
+            }));
+            try {
+              const resolved = await resolveModrinthModBySlug(depSlug, target.mcVersion, 'fabric');
+              if (resolved) {
+                const depMod = buildInstalledFpsMod(depSlug, depTitle, resolved.version);
+                launchMods.push(depMod);
+                presentKeys.add(depSlug);
+                presentKeys.add(depMod.fileName.toLowerCase());
+                addedDeps.push(depTitle);
+              }
+            } catch {
+              // Rust backend also has a safety-net dependency resolver
             }
-          } catch {
-            // Rust backend also has a safety-net dependency resolver
           }
         }
-      }
 
-      if (removedTitles.length > 0 || addedDeps.length > 0) {
-        setInstances((prev) =>
-          prev.map((inst) => (inst.id === target.id ? { ...inst, mods: launchMods } : inst))
-        );
+        if (removedTitles.length > 0 || addedDeps.length > 0) {
+          setInstances((prev) =>
+            prev.map((inst) => (inst.id === target.id ? { ...inst, mods: launchMods } : inst))
+          );
+          if (inGameNotifyEnabled) {
+            const parts: string[] = [];
+            if (addedDeps.length > 0) parts.push(`đã tự tải ${addedDeps.join(', ')}`);
+            if (removedTitles.length > 0) parts.push(`đã dọn ${removedTitles.join(', ')}`);
+            showToast(`Chống crash: ${parts.join(' · ')}`);
+          }
+        }
       }
 
       const targetForLaunch: MinecraftInstance = {
@@ -508,6 +522,7 @@ export default function App() {
         mods: launchMods,
       };
 
+      const requiredJavaVersion = getRequiredJavaVersion(target.mcVersion, launchMods);
       const resolvedJvmArgs = getResolvedJvmArgs(javaSettings, fpsConfig, activeAccount.type);
       const payload = buildTauriLaunchPayload(
         targetForLaunch,
@@ -517,7 +532,13 @@ export default function App() {
         modules,
         javaSettings.gameDir || '.opsidian-client',
         quickPlayServer,
-        javaSettings.minRamMb
+        javaSettings.minRamMb,
+        {
+          autoInstallJava: true,
+          requiredJavaVersion,
+          autoCleanMods: autoCleanEnabled,
+          inGameNotifications: inGameNotifyEnabled,
+        }
       );
 
       // Show progressive 4-step feedback into .opsidian-client while Rust executes
@@ -1159,6 +1180,14 @@ export default function App() {
               onNavigate={setActiveView}
               onOpenDownloadPage={openDownloadPage}
               onOpenCrashAnalyzer={() => setCrashOpen(true)}
+              inGameNotifications={javaSettings.inGameNotifications !== false}
+              autoCleanMods={javaSettings.autoCleanMods !== false}
+              onToggleInGameNotifications={(enabled) =>
+                setJavaSettings((prev) => ({ ...prev, inGameNotifications: enabled }))
+              }
+              onToggleAutoCleanMods={(enabled) =>
+                setJavaSettings((prev) => ({ ...prev, autoCleanMods: enabled }))
+              }
             />
           )}
 

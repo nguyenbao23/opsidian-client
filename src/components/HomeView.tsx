@@ -72,7 +72,7 @@ interface HomeViewProps {
   onInstallMod: (instanceId: string, mod: InstalledMod) => void;
   onSwitchLoader: (instanceId: string, loader: Exclude<ModLoader, 'vanilla'>) => void;
   onSetAllModsEnabled: (instanceId: string, enabled: boolean) => void;
-  onFixJavaTarget: (javaTarget: '21' | '17' | '8') => void;
+  onFixJavaTarget: (javaTarget: '25' | '21' | '17' | '8') => void;
   onUpdateInstanceRam: (instanceId: string, ramMb: number) => void;
   onOpenCrashAnalyzer: () => void;
   newerPatchVersion?: string | null;
