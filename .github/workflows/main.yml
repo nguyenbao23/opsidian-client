@@ -303,6 +303,111 @@ jobs:
               let natives_dir = version_dir.join("natives");
 
               if !version_jar.exists() {
+                        if !version_jar.exists() {
+                  return Err(format!(
+                      "Chưa tìm thấy tệp Minecraft {} trong .opsidian-client/versions/{}!",
+                      version, version
+                  ));
+              }
+
+              let mut cp_entries: Vec<String> = Vec::new();
+              collect_jars(&libs_dir, &mut cp_entries);
+              cp_entries.push(version_jar.to_string_lossy().to_string());
+              let classpath = cp_entries.join(";");
+
+              let has_fabric = cp_entries.iter().any(|p| p.to_lowercase().contains("fabric-loader"));
+              let main_class = if has_fabric {
+                  "net.fabricmc.loader.impl.launch.knot.KnotClient"
+              } else {
+                  "net.minecraft.client.main.Main"
+              };
+
+              let username = payload.get("username")
+                  .and_then(|v| v.as_str())
+                  .filter(|s| !s.is_empty())
+                  .unwrap_or("OpsidianUser");
+
+              let ram_gb = payload.get("ramGb").and_then(|v| v.as_u64()).unwrap_or(2);
+              let min_ram = if ram_gb <= 2 { 1 } else { 2 };
+
+              Command::new(&java_path)
+                  .arg(format!("-Xms{}G", min_ram))
+                  .arg(format!("-Xmx{}G", ram_gb))
+                  .arg("-XX:+UseG1GC")
+                  .arg("-XX:+ParallelRefProcEnabled")
+                  .arg("-XX:MaxGCPauseMillis=200")
+                  .arg("-XX:+UnlockExperimentalVMOptions")
+                  .arg("-XX:+DisableExplicitGC")
+                  .arg("-XX:G1NewSizePercent=30")
+                  .arg("-XX:G1MaxNewSizePercent=40")
+                  .arg("-XX:G1HeapRegionSize=8M")
+                  .arg("-XX:G1ReservePercent=20")
+                  .arg("-XX:+PerfDisableSharedMem")
+                  .arg(format!("-Djava.library.path={}", natives_dir.to_string_lossy()))
+                  .arg("-Dminecraft.launcher.brand=OpsidianClient")
+                  .arg("-Dminecraft.launcher.version=1.1.0")
+                  .arg("-cp")
+                  .arg(&classpath)
+                  .arg(main_class)
+                  .arg("--username")
+                  .arg(username)
+                  .arg("--version")
+                  .arg(version)
+                  .arg("--gameDir")
+                  .arg(&client_dir)
+                  .arg("--assetsDir")
+                  .arg(&assets_dir)
+                  .arg("--assetIndex")
+                  .arg("19")
+                  .arg("--uuid")
+                  .arg("00000000-0000-0000-0000-000000000000")
+                  .arg("--accessToken")
+                  .arg("0")
+                  .arg("--userType")
+                  .arg("legacy")
+                  .current_dir(&client_dir)
+                  .creation_flags(CREATE_NO_WINDOW)
+                  .spawn()
+                  .map_err(|e| format!("Lỗi khởi chạy Java ({}): {}", java_path, e))?;
+
+              Ok(format!("Đang khởi động Minecraft {} ({}GB RAM)...", version, ram_gb))
+          }
+
+          #[cfg_attr(mobile, tauri::mobile_entry_point)]
+          pub fn run() {
+              tauri::Builder::default()
+                  .invoke_handler(tauri::generate_handler![
+                      detect_java,
+                      install_java_25,
+                      open_minecraft_dir,
+                      launch_minecraft
+                  ])
+                  .run(tauri::generate_context!())
+                  .expect("error while running tauri application");
+          }
+'@
+          Set-Content -Path "src-tauri/src/lib.rs" -Value $rustCode -Encoding UTF8
+
+      - name: Build Tauri EXE
+        run: bunx tauri build --bundles nsis
+
+      - name: Clean old EXE assets on GitHub Release v1.1.0
+        shell: pwsh
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          gh release view v1.1.0 --json assets -q ".assets[].name" | Select-String "\.exe$" | ForEach-Object {
+            gh release delete-asset v1.1.0 $_ --yes
+          }
+        continue-on-error: true
+
+      - name: Upload EXE to GitHub Releases v1.1.0
+        uses: softprops/action-gh-release@v2
+        with:
+          tag_name: v1.1.0
+          name: Opsidian Client v1.1.0
+          files: |
+            src-tauri/target/release/bundle/nsis/*.exe
           '@
           Set-Content -Path "src-tauri/src/lib.rs" -Value $rustCode -Encoding UTF8
 
