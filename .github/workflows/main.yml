@@ -45,10 +45,8 @@ jobs:
               -replace '"bun build"', '"bun run build"' | Set-Content src-tauri/tauri.conf.json
           }
 
-          # Đảm bảo thư viện serde_json có sẵn trong Cargo.toml
           cargo add serde_json --manifest-path src-tauri/Cargo.toml
 
-          # Tự động tạo hoặc áp dụng icon logo Opsidian Client
           $iconSource = "public/app-icon.png"
           if (-Not (Test-Path $iconSource)) {
             Add-Type -AssemblyName System.Drawing
@@ -78,7 +76,6 @@ jobs:
           }
           bunx tauri icon $iconSource
 
-          # Nạp toàn bộ mã nguồn Rust thật (Tự tải Java 25, Quản lý mod chống crash, Ẩn CMD)
           $rustCode = @'
           use std::fs;
           use std::os::windows::process::CommandExt;
@@ -114,7 +111,6 @@ jobs:
               let mut javas = Vec::new();
               let client_runtime = get_client_dir().join("runtime");
 
-              // Ưu tiên Java trong thư mục riêng .opsidian-client/runtime lên hàng đầu
               if let Ok(entries) = fs::read_dir(&client_runtime) {
                   for entry in entries.flatten() {
                       let direct_javaw = entry.path().join("bin").join("javaw.exe");
@@ -126,7 +122,6 @@ jobs:
                   }
               }
 
-              // Quét thêm Java cài sẵn trên hệ thống (ưu tiên javaw.exe để ẩn CMD)
               let roots = [
                   r"C:\Program Files\Eclipse Adoptium",
                   r"C:\Program Files\Java",
@@ -173,6 +168,7 @@ jobs:
               let _ = fs::create_dir_all(&runtime_dir);
               let zip_path = client_dir.join("runtime").join("temurin-25.zip");
               let url = format!("{}{}", "https://api.adoptium.", "net/v3/binary/latest/25/ga/windows/x64/jdk/hotspot/normal/eclipse?project=jdk");
+
               let ps_script = format!(
                   "$ProgressPreference = 'SilentlyContinue'; Invoke-WebRequest -Uri '{}' -OutFile '{}'; Expand-Archive -Path '{}' -DestinationPath '{}' -Force; Remove-Item '{}' -Force",
                   url,
@@ -216,7 +212,6 @@ jobs:
               let mods_dir = client_dir.join("mods");
               let _ = fs::create_dir_all(&mods_dir);
 
-              // 1. Tự cài Java 25 nếu được yêu cầu hoặc chưa có Java hợp lệ
               let auto_install_java = payload.get("autoInstallJava").and_then(|v| v.as_bool()).unwrap_or(true);
               let mut java_path = payload.get("javaPath")
                   .and_then(|v| v.as_str())
@@ -231,7 +226,6 @@ jobs:
                   }
               }
 
-              // Đảm bảo luôn dùng javaw.exe để ẩn cửa sổ đen CMD
               if java_path.ends_with("java.exe") {
                   let javaw_candidate = java_path.replace("java.exe", "javaw.exe");
                   if PathBuf::from(&javaw_candidate).exists() {
@@ -273,16 +267,10 @@ jobs:
                   }
               }
 
-              let version = payload.get("version")
-                  .and_then(|v| v.as_str())
-                  .unwrap_or("1.21.11");
-
+              let version = payload.get("version").and_then(|v| v.as_str()).unwrap_or("1.21.11");
               let version_jar = client_dir.join("versions").join(version).join(format!("{}.jar", version));
               if !version_jar.exists() {
-                  return Err(format!(
-                      "Chưa tìm thấy tệp cốt lõi Minecraft {} trong .opsidian-client. Đang chuẩn bị môi trường cho phiên bản {}!",
-                      version, version
-                  ));
+                  return Err(format!("Chưa tìm thấy tệp Minecraft {} trong .opsidian-client!", version));
               }
 
               let ram_gb = payload.get("ramGb").and_then(|v| v.as_u64()).unwrap_or(2);
@@ -306,7 +294,7 @@ jobs:
                   .current_dir(&client_dir)
                   .creation_flags(CREATE_NO_WINDOW)
                   .spawn()
-                  .map_err(|e| format!("Lỗi khởi chạy Java ({}): {}", java_path, e))?;
+                  .map_err(|e| format!("Lỗi khởi chạy Java: {}", e))?;
 
               Ok(format!("Đang khởi động Minecraft {} ({}GB RAM)...", version, ram_gb))
           }
@@ -314,12 +302,7 @@ jobs:
           #[cfg_attr(mobile, tauri::mobile_entry_point)]
           pub fn run() {
               tauri::Builder::default()
-                  .invoke_handler(tauri::generate_handler![
-                      detect_java,
-                      install_java_25,
-                      open_minecraft_dir,
-                      launch_minecraft
-                  ])
+                  .invoke_handler(tauri::generate_handler![detect_java, install_java_25, open_minecraft_dir, launch_minecraft])
                   .run(tauri::generate_context!())
                   .expect("error while running tauri application");
           }
@@ -334,121 +317,7 @@ jobs:
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: |
-          gh release view v1.1.0 --json assets -q ".assets[].name" | Select-String "\.exe$" | ForEach-Object {
-            gh release delete-asset v1.1.0 $_ --yes
-          }
-        continue-on-error: true
-
-      - name: Upload EXE to GitHub Releases v1.1.0
-        uses: softprops/action-gh-release@v2
-        with:
-          tag_name: v1.1.0
-          name: Opsidian Client v1.1.0
-          files: |
-            src-tauri/target/release/bundle/nsis/*.exe
-                  if PathBuf::from(&javaw_candidate).exists() {
-                      java_path = javaw_candidate;
-                  }
-              }
-
-              let auto_clean_mods = payload.get("autoCleanMods").and_then(|v| v.as_bool()).unwrap_or(true);
-              if auto_clean_mods {
-                  if let Ok(entries) = fs::read_dir(&mods_dir) {
-                      for entry in entries.flatten() {
-                          let fname = entry.file_name().to_string_lossy().to_lowercase();
-                          if fname.contains("noisium") || fname.contains("1.21.6") {
-                              let _ = fs::remove_file(entry.path());
-                          }
-                      }
-                  }
-              }
-
-              if let Some(mods) = payload.get("mods").and_then(|v| v.as_array()) {
-                  for m in mods {
-                      let enabled = m.get("enabled").and_then(|v| v.as_bool()).unwrap_or(true);
-                      let url = m.get("downloadUrl").and_then(|v| v.as_str()).unwrap_or("");
-                      let file_name = m.get("fileName").and_then(|v| v.as_str()).unwrap_or("");
-                      if enabled && !url.is_empty() && !file_name.is_empty() {
-                          let dest = mods_dir.join(file_name);
-                          if !dest.exists() {
-                              let dl_cmd = format!(
-                                  "$ProgressPreference = 'SilentlyContinue'; Invoke-WebRequest -Uri '{}' -OutFile '{}'",
-                                  url,
-                                  dest.to_string_lossy()
-                              );
-                              let _ = Command::new("powershell")
-                                  .args(["-NoProfile", "-WindowStyle", "Hidden", "-Command", &dl_cmd])
-                                  .creation_flags(CREATE_NO_WINDOW)
-                                  .status();
-                          }
-                      }
-                  }
-              }
-
-              let version = payload.get("version")
-                  .and_then(|v| v.as_str())
-                  .unwrap_or("1.21.11");
-
-              let version_jar = client_dir.join("versions").join(version).join(format!("{}.jar", version));
-              if !version_jar.exists() {
-                  return Err(format!(
-                      "Chưa tìm thấy tệp cốt lõi Minecraft {} trong .opsidian-client. Đang chuẩn bị môi trường cho phiên bản {}!",
-                      version, version
-                  ));
-              }
-
-              let ram_gb = payload.get("ramGb").and_then(|v| v.as_u64()).unwrap_or(2);
-              let min_ram = if ram_gb <= 2 { 1 } else { 2 };
-
-              Command::new(&java_path)
-                  .arg(format!("-Xms{}G", min_ram))
-                  .arg(format!("-Xmx{}G", ram_gb))
-                  .arg("-XX:+UseG1GC")
-                  .arg("-XX:+ParallelRefProcEnabled")
-                  .arg("-XX:MaxGCPauseMillis=200")
-                  .arg("-XX:+UnlockExperimentalVMOptions")
-                  .arg("-XX:+DisableExplicitGC")
-                  .arg("-XX:G1NewSizePercent=30")
-                  .arg("-XX:G1MaxNewSizePercent=40")
-                  .arg("-XX:G1HeapRegionSize=8M")
-                  .arg("-XX:G1ReservePercent=20")
-                  .arg("-XX:+PerfDisableSharedMem")
-                  .arg("-jar")
-                  .arg(&version_jar)
-                  .current_dir(&client_dir)
-                  .creation_flags(CREATE_NO_WINDOW)
-                  .spawn()
-                  .map_err(|e| format!("Lỗi khởi chạy Java ({}): {}", java_path, e))?;
-
-              Ok(format!("Đang khởi động Minecraft {} ({}GB RAM)...", version, ram_gb))
-          }
-
-          #[cfg_attr(mobile, tauri::mobile_entry_point)]
-          pub fn run() {
-              tauri::Builder::default()
-                  .invoke_handler(tauri::generate_handler![
-                      detect_java,
-                      install_java_25,
-                      open_minecraft_dir,
-                      launch_minecraft
-                  ])
-                  .run(tauri::generate_context!())
-                  .expect("error while running tauri application");
-          }
-'@
-          Set-Content -Path "src-tauri/src/lib.rs" -Value $rustCode -Encoding UTF8
-
-      - name: Build Tauri EXE
-        run: bunx tauri build --bundles nsis
-
-      - name: Clean old EXE assets on GitHub Release v1.1.0
-        shell: pwsh
-        env:
-          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-        run: |
-          gh release view v1.1.0 --json assets -q ".assets[].name" | Select-String "\.exe$" | ForEach-Object {
-            gh release delete-asset v1.1.0 $_ --yes
-          }
+          gh release view v1.1.0 --json assets -q ".assets[].name" | Select-String "\.exe$" | ForEach-Object { gh release delete-asset v1.1.0 $_ --yes }
         continue-on-error: true
 
       - name: Upload EXE to GitHub Releases v1.1.0
