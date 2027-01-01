@@ -15,6 +15,7 @@ import {
   DEFAULT_SERVERS,
   OPSIDIAN_CLIENT_TAGLINE,
 } from './constants';
+import { sanitizeInstanceModsForCompat } from './fpsOptimizer';
 
 const INSTANCES_KEY = 'opsidian_instances_v2';
 const ACTIVE_INSTANCE_KEY = 'opsidian_active_instance_v2';
@@ -42,12 +43,17 @@ export function loadInstances(): MinecraftInstance[] {
         inst.id === 'ops-1214-fabric' ||
         inst.description.includes('Sodium + Lithium + FerriteCore') ||
         /lunar|badlion/i.test(inst.description);
+      const cleanedMods = sanitizeInstanceModsForCompat(
+        Array.isArray(inst.mods) ? inst.mods : [],
+        nextVersion
+      ).mods;
       return {
         ...inst,
         mcVersion: nextVersion,
         name: nextName,
         coverImage: nextCover,
         description: needsTagline ? OPSIDIAN_CLIENT_TAGLINE : inst.description,
+        mods: cleanedMods,
       };
     });
     const existingIds = new Set(migrated.map((i) => i.id));

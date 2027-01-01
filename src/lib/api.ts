@@ -1,6 +1,7 @@
 import type {
   CatalogItem,
   CatalogVersion,
+  ClientChangedFile,
   ClientUpdateInfo,
   CurseForgeStatus,
   FpsConfig,
@@ -164,27 +165,192 @@ export async function fetchMojangVersions(
   }
 }
 
+const GITHUB_COMMITS_API =
+  'https://api.github.com/repos/nguyenbao23/opsidian-client/commits/main';
+const GITHUB_COMPARE_API =
+  'https://api.github.com/repos/nguyenbao23/opsidian-client/compare';
+const GITHUB_BASELINE_KEY = 'opsidian_gh_update_state_v1';
+
+interface GithubUpdateBaseline {
+  lastAssetFingerprint?: string;
+  lastCommitSha?: string;
+  lastCheckedAt?: string;
+}
+
+function readGithubBaseline(): GithubUpdateBaseline {
+  if (typeof window === 'undefined') return {};
+  try {
+    const raw = window.localStorage.getItem(GITHUB_BASELINE_KEY);
+    if (!raw) return {};
+    const parsed = JSON.parse(raw) as GithubUpdateBaseline;
+    return parsed && typeof parsed === 'object' ? parsed : {};
+  } catch {
+    return {};
+  }
+}
+
+function writeGithubBaseline(next: GithubUpdateBaseline): void {
+  if (typeof window === 'undefined') return;
+  try {
+    window.localStorage.setItem(GITHUB_BASELINE_KEY, JSON.stringify(next));
+  } catch {
+    // ignore quota errors
+  }
+}
+
+export function acknowledgeGithubUpdateBaseline(info: ClientUpdateInfo): void {
+  const prev = readGithubBaseline();
+  writeGithubBaseline({
+    lastAssetFingerprint: info.assetFingerprint || prev.lastAssetFingerprint,
+    lastCommitSha: info.latestCommitSha || prev.lastCommitSha,
+    lastCheckedAt: new Date().toISOString(),
+  });
+}
+
 export async function checkClientUpdate(
   currentVersion: string
 ): Promise<ClientUpdateInfo> {
   try {
-    const res = await fetch(GITHUB_RELEASES_API, {
-      headers: {
-        Accept: 'application/vnd.github+json',
-      },
-    });
+    const baseline = readGithubBaseline();
+
+    const [releaseResult, commitResult] = await Promise.allSettled([
+      fetch(GITHUB_RELEASES_API, {
+        headers: { Accept: 'application/vnd.github+json' },
+      }),
+      fetch(GITHUB_COMMITS_API, {
+        headers: { Accept: 'application/vnd.github+json' },
+      }),
+    ]);
+
+    // 1. Parse latest commit on main (detects edits even without creating a new Release)
+    let latestCommitSha: string | undefined;
+    let latestCommitShort: string | undefined;
+    let latestCommitMessage: string | undefined;
+    let latestCommitDate: string | undefined;
+    let latestCommitUrl: string | undefined;
+    let hasRepoCommitUpdate = false;
+    let changedFiles: ClientChangedFile[] = [];
+
+    if (commitResult.status === 'fulfilled' && commitResult.value.ok) {
+      try {
+        const cData = (await commitResult.value.json()) as {
+          sha?: string;
+          html_url?: string;
+          commit?: {
+            message?: string;
+            committer?: { date?: string };
+            author?: { date?: string };
+          };
+        };
+        if (typeof cData.sha === 'string' && cData.sha.trim()) {
+          latestCommitSha = cData.sha.trim();
+          latestCommitShort = latestCommitSha.slice(0, 7);
+          const rawMsg = String(cData.commit?.message || '').split('\n')[0].trim();
+          latestCommitMessage = rawMsg || 'Cập nhật file trên repository';
+          latestCommitDate =
+            cData.commit?.committer?.date || cData.commit?.author?.date || undefined;
+          latestCommitUrl = typeof cData.html_url === 'string' ? cData.html_url : undefined;
+
+          if (baseline.lastCommitSha && baseline.lastCommitSha !== latestCommitSha) {
+            hasRepoCommitUpdate = true;
+            // Fetch exact changed files list between last-seen commit and latest commit
+            try {
+              const cmpRes = await fetch(
+                `${GITHUB_COMPARE_API}/${encodeURIComponent(baseline.lastCommitSha)}...${encodeURIComponent(latestCommitSha)}`,
+                { headers: { Accept: 'application/vnd.github+json' } }
+              );
+              if (cmpRes.ok) {
+                const cmpData = (await cmpRes.json()) as {
+                  files?: Array<{ filename?: string; status?: string; changes?: number }>;
+                };
+                if (Array.isArray(cmpData.files)) {
+                  changedFiles = cmpData.files
+                    .filter((f) => typeof f.filename === 'string')
+                    .slice(0, 12)
+                    .map((f) => ({
+                      filename: String(f.filename),
+                      status: String(f.status || 'modified'),
+                      changes: Number(f.changes || 0),
+                    }));
+                }
+              }
+            } catch {
+              // ignore compare error
+            }
+          }
+        }
+      } catch {
+        // ignore commit parse error
+      }
+    }
+
+    // 2. Parse latest release & asset fingerprint (detects overwritten .exe under same tag)
+    if (releaseResult.status === 'rejected') {
+      if (latestCommitSha) {
+        if (!baseline.lastCommitSha) {
+          writeGithubBaseline({
+            ...baseline,
+            lastCommitSha: latestCommitSha,
+            lastCheckedAt: new Date().toISOString(),
+          });
+        }
+        return {
+          repo: 'nguyenbao23/opsidian-client',
+          currentVersion,
+          latestVersion: currentVersion,
+          hasUpdate: hasRepoCommitUpdate,
+          updateReason: hasRepoCommitUpdate ? 'commit' : 'none',
+          hasRepoCommitUpdate,
+          latestCommitSha,
+          latestCommitShort,
+          latestCommitMessage,
+          latestCommitDate,
+          latestCommitUrl,
+          changedFiles,
+          releaseName: hasRepoCommitUpdate
+            ? 'Có thay đổi file mới trên GitHub (main)'
+            : 'Chưa kết nối được GitHub Releases',
+          releaseUrl: latestCommitUrl || GITHUB_RELEASES_PAGE,
+          notes: latestCommitMessage || '',
+          publishedAt: latestCommitDate || '',
+        };
+      }
+      throw new Error('Không thể kết nối GitHub để kiểm tra cập nhật, vui lòng thử lại.');
+    }
+
+    const res = releaseResult.value;
     if (res.status === 404) {
+      if (!baseline.lastCommitSha && latestCommitSha) {
+        writeGithubBaseline({
+          ...baseline,
+          lastCommitSha: latestCommitSha,
+          lastCheckedAt: new Date().toISOString(),
+        });
+      }
       return {
         repo: 'nguyenbao23/opsidian-client',
         currentVersion,
         latestVersion: currentVersion,
-        hasUpdate: false,
-        releaseName: 'Chưa có bản phát hành chính thức trên GitHub Releases',
-        releaseUrl: GITHUB_RELEASES_PAGE,
-        notes: 'Repository hiện chưa có bản release nào được gắn tag. Bạn đang sử dụng bản mới nhất.',
-        publishedAt: '',
+        hasUpdate: hasRepoCommitUpdate,
+        updateReason: hasRepoCommitUpdate ? 'commit' : 'none',
+        hasRepoCommitUpdate,
+        latestCommitSha,
+        latestCommitShort,
+        latestCommitMessage,
+        latestCommitDate,
+        latestCommitUrl,
+        changedFiles,
+        releaseName: hasRepoCommitUpdate
+          ? 'Có thay đổi file mới trên GitHub (main)'
+          : 'Chưa có bản phát hành chính thức trên GitHub Releases',
+        releaseUrl: latestCommitUrl || GITHUB_RELEASES_PAGE,
+        notes: hasRepoCommitUpdate
+          ? `Commit mới nhất: ${latestCommitMessage}`
+          : 'Repository hiện chưa có bản release nào được gắn tag. Hệ thống vẫn tự theo dõi thay đổi file trên nhánh main.',
+        publishedAt: latestCommitDate || '',
       };
     }
+
     const data = await safeReadJson<{
       tag_name?: string;
       name?: string;
@@ -192,14 +358,18 @@ export async function checkClientUpdate(
       body?: string;
       published_at?: string;
       assets?: Array<{
+        id?: number;
         name?: string;
+        size?: number;
+        updated_at?: string;
+        digest?: string;
         browser_download_url?: string;
       }>;
     }>(res, 'Không thể kiểm tra bản cập nhật từ GitHub lúc này, vui lòng thử lại.');
 
     const rawTag = String(data.tag_name || data.name || currentVersion).trim();
     const latestVersion = rawTag.replace(/^v/i, '') || currentVersion;
-    const hasUpdate = compareSemver(latestVersion, currentVersion) > 0;
+    const hasVersionBump = compareSemver(latestVersion, currentVersion) > 0;
     const assets = Array.isArray(data.assets) ? data.assets : [];
     const exeAsset =
       assets.find(
@@ -211,11 +381,50 @@ export async function checkClientUpdate(
       ) ||
       assets[0];
 
+    const assetFingerprint = exeAsset
+      ? `${exeAsset.id || ''}:${exeAsset.updated_at || ''}:${exeAsset.size || 0}:${exeAsset.digest || ''}`
+      : undefined;
+    const hasAssetUpdate = Boolean(
+      assetFingerprint &&
+        baseline.lastAssetFingerprint &&
+        baseline.lastAssetFingerprint !== assetFingerprint
+    );
+
+    // Save initial baseline snapshot on the very first successful check so future overwrites trigger alerts
+    if (!baseline.lastAssetFingerprint || !baseline.lastCommitSha) {
+      writeGithubBaseline({
+        lastAssetFingerprint: baseline.lastAssetFingerprint || assetFingerprint,
+        lastCommitSha: baseline.lastCommitSha || latestCommitSha,
+        lastCheckedAt: new Date().toISOString(),
+      });
+    }
+
+    const hasUpdate = hasVersionBump || hasAssetUpdate || hasRepoCommitUpdate;
+    const updateReason: ClientUpdateInfo['updateReason'] = hasVersionBump
+      ? 'release'
+      : hasAssetUpdate
+        ? 'asset'
+        : hasRepoCommitUpdate
+          ? 'commit'
+          : 'none';
+
     return {
       repo: 'nguyenbao23/opsidian-client',
       currentVersion,
       latestVersion,
       hasUpdate,
+      updateReason,
+      hasAssetUpdate,
+      hasRepoCommitUpdate,
+      assetUpdatedAt: exeAsset?.updated_at,
+      assetSize: typeof exeAsset?.size === 'number' ? exeAsset.size : undefined,
+      assetFingerprint,
+      latestCommitSha,
+      latestCommitShort,
+      latestCommitMessage,
+      latestCommitDate,
+      latestCommitUrl,
+      changedFiles,
       releaseName: String(data.name || `Opsidian Client v${latestVersion}`),
       releaseUrl: String(data.html_url || GITHUB_RELEASES_PAGE),
       downloadUrl:

@@ -56,7 +56,7 @@ export interface SingleSlugInstallOutcome {
   usedFallbackVersion?: boolean;
 }
 
-const MOD_DEPENDENCY_MAP: Record<string, ReadonlyArray<{ slug: string; title: string }>> = {
+export const MOD_DEPENDENCY_MAP: Record<string, ReadonlyArray<{ slug: string; title: string }>> = {
   fastquit: [{ slug: 'cloth-config', title: 'Cloth Config API' }],
   moreculling: [
     { slug: 'cloth-config', title: 'Cloth Config API' },
@@ -64,6 +64,49 @@ const MOD_DEPENDENCY_MAP: Record<string, ReadonlyArray<{ slug: string; title: st
   ],
   rrls: [{ slug: 'forge-config-api-port', title: 'Forge Config API Port' }],
 };
+
+export function isIncompatibleFabricMod(mod: InstalledMod, mcVersion: string): boolean {
+  const slug = (mod.slug || mod.projectId || '').toLowerCase();
+  const title = (mod.title || '').toLowerCase();
+  const fileName = (mod.fileName || '').toLowerCase();
+  const ver = (mod.versionNumber || '').toLowerCase();
+
+  // C2ME requires Java 22+ (c2me-opts-natives-math crashes on Java 21)
+  if (
+    slug === 'c2me-fabric' ||
+    slug === 'c2me' ||
+    slug.startsWith('c2me-') ||
+    fileName.startsWith('c2me-') ||
+    fileName.includes('c2me-fabric') ||
+    title.includes('c2me')
+  ) {
+    return true;
+  }
+
+  // Noisium has no official 1.21.11 build (2.7.0+mc1.21.6 crashes Fabric 1.21.11)
+  const isNoisium =
+    slug === 'noisium' || fileName.includes('noisium') || title.includes('noisium');
+  if (isNoisium && (mcVersion.trim() === '1.21.11' || /1\.21\.6\b/.test(`${fileName} ${ver}`))) {
+    return true;
+  }
+
+  return false;
+}
+
+export function sanitizeInstanceModsForCompat(
+  mods: InstalledMod[],
+  mcVersion: string
+): { mods: InstalledMod[]; removedTitles: string[] } {
+  const removedTitles: string[] = [];
+  const nextMods = mods.filter((m) => {
+    if (isIncompatibleFabricMod(m, mcVersion)) {
+      removedTitles.push(m.title || m.fileName || m.slug);
+      return false;
+    }
+    return true;
+  });
+  return { mods: nextMods, removedTitles };
+}
 
 /**
  * Shared one-call helper to switch Vanilla -> Fabric and install a Modrinth mod

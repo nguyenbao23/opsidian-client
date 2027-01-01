@@ -12,7 +12,11 @@ import {
   X,
 } from 'lucide-react';
 import type { ClientUpdateInfo, InstalledMod, MinecraftInstance } from '../types';
-import { checkClientUpdate, fetchProjectVersions } from '../lib/api';
+import {
+  acknowledgeGithubUpdateBaseline,
+  checkClientUpdate,
+  fetchProjectVersions,
+} from '../lib/api';
 import {
   isTauriRuntime,
   openExternalUrl,
@@ -43,6 +47,8 @@ interface VersionUpdateModalProps {
     updatedMods: InstalledMod[],
     coverImage: string
   ) => void;
+  initialClientInfo?: ClientUpdateInfo | null;
+  onClientInfoChange?: (info: ClientUpdateInfo | null) => void;
 }
 
 export function VersionUpdateModal({
@@ -54,6 +60,8 @@ export function VersionUpdateModal({
   onClose,
   onSelectTargetInstance,
   onUpgradeInstance,
+  initialClientInfo = null,
+  onClientInfoChange,
 }: VersionUpdateModalProps) {
   const [tab, setTab] = useState<'mc' | 'client'>(initialTab);
   const [selectedVer, setSelectedVer] = useState('');
@@ -66,7 +74,7 @@ export function VersionUpdateModal({
 
   // Client release update state (always checks nguyenbao23/opsidian-client)
   const [checkingClient, setCheckingClient] = useState(false);
-  const [clientInfo, setClientInfo] = useState<ClientUpdateInfo | null>(null);
+  const [clientInfo, setClientInfo] = useState<ClientUpdateInfo | null>(initialClientInfo);
   const [clientErr, setClientErr] = useState('');
   const [selfUpdating, setSelfUpdating] = useState(false);
   const [selfUpdatePct, setSelfUpdatePct] = useState(0);
@@ -117,13 +125,22 @@ export function VersionUpdateModal({
   }, [open, inDesktopApp]);
 
   useEffect(() => {
+    if (open && initialClientInfo) {
+      setClientInfo(initialClientInfo);
+    }
+  }, [open, initialClientInfo]);
+
+  useEffect(() => {
     if (!open || tab !== 'client' || clientInfo || checkingClient) return;
     let active = true;
     setCheckingClient(true);
     setClientErr('');
     checkClientUpdate(APP_VERSION)
       .then((info) => {
-        if (active) setClientInfo(info);
+        if (active) {
+          setClientInfo(info);
+          onClientInfoChange?.(info);
+        }
       })
       .catch((err) => {
         if (active) {
@@ -227,11 +244,41 @@ export function VersionUpdateModal({
     try {
       const info = await checkClientUpdate(APP_VERSION);
       setClientInfo(info);
+      onClientInfoChange?.(info);
     } catch (err) {
       setClientErr(err instanceof Error ? err.message : 'Không thể kiểm tra bản cập nhật.');
     } finally {
       setCheckingClient(false);
     }
+  };
+
+  const handleAcknowledgeChange = () => {
+    if (!clientInfo) return;
+    acknowledgeGithubUpdateBaseline(clientInfo);
+    const updated: ClientUpdateInfo = {
+      ...clientInfo,
+      hasUpdate: compareFloatTag(clientInfo.latestVersion, clientInfo.currentVersion),
+      hasAssetUpdate: false,
+      hasRepoCommitUpdate: false,
+      changedFiles: [],
+      updateReason: compareFloatTag(clientInfo.latestVersion, clientInfo.currentVersion)
+        ? 'release'
+        : 'none',
+    };
+    setClientInfo(updated);
+    onClientInfoChange?.(updated);
+  };
+
+  const compareFloatTag = (a: string, b: string): boolean => {
+    const pa = a.split('.').map((n) => parseInt(n, 10) || 0);
+    const pb = b.split('.').map((n) => parseInt(n, 10) || 0);
+    const len = Math.max(pa.length, pb.length);
+    for (let i = 0; i < len; i++) {
+      const da = pa[i] || 0;
+      const db = pb[i] || 0;
+      if (da !== db) return da > db;
+    }
+    return false;
   };
 
   const handleSelfUpdateWindows = async () => {
@@ -240,6 +287,9 @@ export function VersionUpdateModal({
     setSelfUpdatePct(3);
     setSelfUpdateMsg('Đang kết nối GitHub để tải bản cập nhật...');
     try {
+      if (clientInfo) {
+        acknowledgeGithubUpdateBaseline(clientInfo);
+      }
       const msg = await selfUpdateAppViaTauri({
         downloadUrl: clientInfo?.downloadUrl,
         fileName: clientInfo?.downloadFileName,
@@ -552,28 +602,91 @@ export function VersionUpdateModal({
                   }`}
                 >
                   <div className="flex items-start justify-between gap-3">
-                    <div>
+                    <div className="min-w-0">
                       <div className="font-display text-sm font-bold text-white">
-                        {clientInfo.hasUpdate
+                        {clientInfo.updateReason === 'release'
                           ? `Có bản mới: v${clientInfo.latestVersion}`
-                          : `Bạn đang dùng bản mới nhất (v${clientInfo.currentVersion})`}
+                          : clientInfo.updateReason === 'asset'
+                            ? `File .exe trên GitHub vừa được cập nhật!`
+                            : clientInfo.updateReason === 'commit'
+                              ? `Phát hiện thay đổi file trên GitHub (main)`
+                              : `Đang khớp bản mới nhất trên GitHub (v${clientInfo.currentVersion})`}
                       </div>
                       <div className="text-xs text-[#95aab0] mt-0.5">
                         {clientInfo.releaseName}
-                        {clientInfo.publishedAt
-                          ? ` · ${new Date(clientInfo.publishedAt).toLocaleDateString('vi-VN')}`
+                        {clientInfo.assetUpdatedAt
+                          ? ` · File cập nhật ${new Date(clientInfo.assetUpdatedAt).toLocaleString('vi-VN')}`
+                          : clientInfo.publishedAt
+                            ? ` · ${new Date(clientInfo.publishedAt).toLocaleDateString('vi-VN')}`
+                            : ''}
+                        {clientInfo.assetSize
+                          ? ` · ${(clientInfo.assetSize / (1024 * 1024)).toFixed(1)} MB`
                           : ''}
                       </div>
                     </div>
                     {clientInfo.hasUpdate && (
                       <span className="text-[11px] font-bold text-emerald-300 shrink-0">
-                        Mới
+                        {clientInfo.updateReason === 'asset'
+                          ? 'File mới'
+                          : clientInfo.updateReason === 'commit'
+                            ? 'Đã sửa'
+                            : 'Mới'}
                       </span>
                     )}
                   </div>
 
+                  {/* Latest commit status (tracks edits on GitHub even without new release tag) */}
+                  {clientInfo.latestCommitSha && (
+                    <div className="rounded-lg border border-[#22303e] bg-black/30 px-3 py-2 text-[11px] space-y-1.5">
+                      <div className="flex items-center justify-between gap-2 text-[#9eb4ba]">
+                        <span className="truncate">
+                          <span className="font-mono text-violet-300">{clientInfo.latestCommitShort}</span>
+                          {' · '}
+                          <span className="text-[#dce7e8]">{clientInfo.latestCommitMessage}</span>
+                        </span>
+                        {clientInfo.latestCommitDate && (
+                          <span className="shrink-0 font-mono text-[10px] text-[#7a9096]">
+                            {new Date(clientInfo.latestCommitDate).toLocaleString('vi-VN')}
+                          </span>
+                        )}
+                      </div>
+                      {clientInfo.changedFiles && clientInfo.changedFiles.length > 0 && (
+                        <div className="border-t border-[#1e2934] pt-1.5 space-y-1">
+                          <div className="text-[10px] font-semibold text-emerald-300">
+                            File vừa thay đổi ({clientInfo.changedFiles.length}):
+                          </div>
+                          <div className="max-h-24 overflow-y-auto space-y-0.5 pr-1">
+                            {clientInfo.changedFiles.map((f) => (
+                              <div
+                                key={f.filename}
+                                className="flex items-center justify-between gap-2 font-mono text-[10px]"
+                              >
+                                <span className="truncate text-[#cad7da]">{f.filename}</span>
+                                <span
+                                  className={`shrink-0 ${
+                                    f.status === 'added'
+                                      ? 'text-emerald-400'
+                                      : f.status === 'removed'
+                                        ? 'text-rose-400'
+                                        : 'text-amber-300'
+                                  }`}
+                                >
+                                  {f.status === 'added'
+                                    ? 'thêm'
+                                    : f.status === 'removed'
+                                      ? 'xóa'
+                                      : 'sửa'}
+                                </span>
+                              </div>
+                            ))}
+                          </div>
+                        </div>
+                      )}
+                    </div>
+                  )}
+
                   {clientInfo.notes && (
-                    <pre className="max-h-28 overflow-y-auto whitespace-pre-wrap rounded-lg bg-black/35 p-2.5 text-[11px] text-[#c8d7da] font-sans">
+                    <pre className="max-h-24 overflow-y-auto whitespace-pre-wrap rounded-lg bg-black/35 p-2.5 text-[11px] text-[#c8d7da] font-sans">
                       {clientInfo.notes}
                     </pre>
                   )}
@@ -638,18 +751,28 @@ export function VersionUpdateModal({
                       </a>
                     )}
                     <a
-                      href={clientInfo.releaseUrl}
+                      href={clientInfo.latestCommitUrl || clientInfo.releaseUrl}
                       target="_blank"
                       rel="noopener noreferrer"
                       onClick={(e) => {
                         e.preventDefault();
-                        void openExternalUrl(clientInfo.releaseUrl);
+                        void openExternalUrl(clientInfo.latestCommitUrl || clientInfo.releaseUrl);
                       }}
                       className="inline-flex items-center gap-1.5 rounded-lg border border-[#2c3b4b] bg-[#131922] hover:bg-[#1c2633] px-3.5 py-2 text-xs font-medium text-[#d7e2e4]"
                     >
                       <ExternalLink className="h-3.5 w-3.5" />
                       <span>Xem trên GitHub</span>
                     </a>
+                    {(clientInfo.hasAssetUpdate || clientInfo.hasRepoCommitUpdate) && (
+                      <button
+                        type="button"
+                        onClick={handleAcknowledgeChange}
+                        className="inline-flex items-center gap-1.5 rounded-lg border border-[#2c3b4b] bg-[#131922] hover:bg-[#1c2633] px-3 py-2 text-xs font-medium text-[#9fb2b5] hover:text-white"
+                      >
+                        <CheckCircle2 className="h-3.5 w-3.5" />
+                        <span>Đánh dấu đã xem</span>
+                      </button>
+                    )}
                   </div>
 
                   {!inDesktopApp && (

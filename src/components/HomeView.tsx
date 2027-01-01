@@ -73,6 +73,7 @@ interface HomeViewProps {
   onSwitchLoader: (instanceId: string, loader: Exclude<ModLoader, 'vanilla'>) => void;
   onSetAllModsEnabled: (instanceId: string, enabled: boolean) => void;
   onFixJavaTarget: (javaTarget: '21' | '17' | '8') => void;
+  onUpdateInstanceRam: (instanceId: string, ramMb: number) => void;
   onOpenCrashAnalyzer: () => void;
   newerPatchVersion?: string | null;
   onOpenUpdater: () => void;
@@ -102,6 +103,7 @@ export function HomeView({
   onSwitchLoader,
   onSetAllModsEnabled,
   onFixJavaTarget,
+  onUpdateInstanceRam,
   onOpenCrashAnalyzer,
   newerPatchVersion,
   onOpenUpdater,
@@ -126,6 +128,7 @@ export function HomeView({
   const [autoFpsRunning, setAutoFpsRunning] = useState(false);
   const [autoFpsProgress, setAutoFpsProgress] = useState<AutoFpsProgress | null>(null);
   const [statusNotice, setStatusNotice] = useState('');
+  const [ramPanelOpen, setRamPanelOpen] = useState(false);
   const [modFilter, setModFilter] = useState('');
   const [checkingUpdates, setCheckingUpdates] = useState(false);
   const [updatingAll, setUpdatingAll] = useState(false);
@@ -600,13 +603,107 @@ export function HomeView({
             </span>
           </div>
         </div>
-        <div className="p-5">
-          <div className="text-xs text-[#869ba0]">{t.metrics.ramJava}</div>
+        <button
+          type="button"
+          onClick={() => setRamPanelOpen((prev) => !prev)}
+          className={`p-5 text-left transition-colors hover:bg-[#151b22] ${
+            ramPanelOpen ? 'bg-[#151b22]' : ''
+          }`}
+          title="Bấm để chỉnh lượng RAM cấp cho client"
+        >
+          <div className="flex items-center justify-between gap-2 text-xs text-[#869ba0]">
+            <span>{t.metrics.ramJava}</span>
+            <span className="text-[11px] font-medium text-violet-300">
+              {ramPanelOpen ? 'Đóng' : 'Chỉnh RAM'}
+            </span>
+          </div>
           <div className="mt-1 font-mono text-xl font-semibold text-violet-300 tabular-nums">
             {(activeInstance.ramMb / 1024).toFixed(1)}G · J{javaSettings.javaTarget}
           </div>
-        </div>
+        </button>
       </section>
+
+      {ramPanelOpen && (
+        <section className="rounded-xl border border-violet-500/35 bg-[#0f1317] p-4 sm:p-5 space-y-3">
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <div>
+              <div className="text-sm font-semibold text-[#f0f4f3]">
+                Giới hạn RAM cho <span className="text-violet-300">{activeInstance.name}</span>
+              </div>
+              <div className="text-xs text-[#869ba0]">
+                Áp dụng trực tiếp khi mở game (-Xms{Math.min(javaSettings.minRamMb, activeInstance.ramMb)}M / -Xmx{activeInstance.ramMb}M).
+              </div>
+            </div>
+            <div className="flex items-center gap-2">
+              <input
+                type="number"
+                min={1024}
+                max={32768}
+                step={256}
+                value={activeInstance.ramMb}
+                onChange={(e) => {
+                  const raw = Number(e.target.value);
+                  if (!Number.isFinite(raw)) return;
+                  onUpdateInstanceRam(activeInstance.id, Math.max(1024, Math.min(32768, raw)));
+                }}
+                aria-label="RAM tối đa (MB)"
+                className="w-24 rounded-lg border border-[#2a3644] bg-[#090c10] px-2.5 py-1.5 font-mono text-xs text-white text-right tabular-nums focus:border-emerald-500 focus:outline-none"
+              />
+              <span className="text-xs font-mono text-[#94a8ad]">MB ({(activeInstance.ramMb / 1024).toFixed(1)} GB)</span>
+            </div>
+          </div>
+
+          <input
+            type="range"
+            min={1024}
+            max={24576}
+            step={512}
+            value={Math.min(24576, activeInstance.ramMb)}
+            onChange={(e) => onUpdateInstanceRam(activeInstance.id, Number(e.target.value))}
+            className="w-full emerald-slider"
+          />
+
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <div className="flex flex-wrap gap-1.5">
+              {[2, 4, 6, 8, 12, 16].map((gb) => {
+                const mb = gb * 1024;
+                const active = activeInstance.ramMb === mb;
+                return (
+                  <button
+                    key={gb}
+                    type="button"
+                    onClick={() => onUpdateInstanceRam(activeInstance.id, mb)}
+                    className={`rounded-md border px-2.5 py-1 text-xs font-mono font-semibold transition-colors ${
+                      active
+                        ? 'border-emerald-500 bg-emerald-500/20 text-emerald-300'
+                        : 'border-[#25313e] bg-[#141a21] text-[#b8c7c9] hover:border-[#394b5e] hover:text-white'
+                    }`}
+                  >
+                    {gb} GB
+                  </button>
+                );
+              })}
+            </div>
+            <button
+              type="button"
+              onClick={() => onNavigate('java')}
+              className="text-xs font-medium text-emerald-300 hover:text-emerald-200"
+            >
+              Mở cài đặt Java &amp; RAM chi tiết →
+            </button>
+          </div>
+          {activeInstance.ramMb < 2048 && (
+            <p className="text-xs text-amber-300">
+              Lưu ý: RAM dưới 2 GB có thể gây giật hoặc văng game (OutOfMemory) khi cài nhiều mod.
+            </p>
+          )}
+          {activeInstance.ramMb > 12288 && (
+            <p className="text-xs text-amber-300">
+              Lưu ý: trên 12 GB chỉ nên dùng cho gói mod rất nặng hoặc shader độ phân giải cao.
+            </p>
+          )}
+        </section>
+      )}
 
       {/* Latest News Section */}
       <section className="space-y-4">

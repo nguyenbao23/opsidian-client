@@ -9,6 +9,8 @@ export interface TauriLaunchPayload {
   accessToken?: string;
   quickPlayServer?: string;
   ramGb: number;
+  ramMb?: number;
+  minRamMb?: number;
   javaPath: string;
   gameDir: string;
   jvmArgs: string[];
@@ -125,7 +127,8 @@ export function buildTauriLaunchPayload(
   jvmArgs: string[],
   modules: ClientModule[],
   gameDir = '.opsidian-client',
-  quickPlayServer?: string
+  quickPlayServer?: string,
+  minRamMb?: number
 ): TauriLaunchPayload {
   const targetLoader = instance.loader === 'vanilla' ? 'fabric' : instance.loader;
   const normalizedDir =
@@ -133,6 +136,11 @@ export function buildTauriLaunchPayload(
       ? '.opsidian-client'
       : gameDir.trim();
   const cleanQuickPlay = quickPlayServer?.trim() || undefined;
+  const clampedMaxMb = Math.max(1024, Math.min(32768, Math.round(instance.ramMb || 4096)));
+  const clampedMinMb = Math.max(
+    512,
+    Math.min(clampedMaxMb, Math.round(minRamMb || Math.min(2048, clampedMaxMb / 2)))
+  );
   return {
     version: instance.mcVersion,
     loader: targetLoader,
@@ -141,7 +149,9 @@ export function buildTauriLaunchPayload(
     uuid: account.uuid || undefined,
     accessToken: account.type === 'microsoft' ? account.accessToken : undefined,
     quickPlayServer: cleanQuickPlay,
-    ramGb: Math.max(1, Math.round((instance.ramMb / 1024) * 10) / 10),
+    ramGb: Math.max(1, Math.round((clampedMaxMb / 1024) * 10) / 10),
+    ramMb: clampedMaxMb,
+    minRamMb: clampedMinMb,
     javaPath: javaPath || 'java',
     gameDir: normalizedDir,
     jvmArgs,

@@ -453,10 +453,10 @@ export function JavaSettingsView({
         )}
 
         <div className="space-y-4 pt-3 border-t border-[#1c242d]">
-          <div>
-            <div className="flex flex-wrap items-center justify-between gap-2 text-xs mb-2">
+          <div className="space-y-2.5">
+            <div className="flex flex-wrap items-center justify-between gap-2 text-xs">
               <span className="text-[#9fb2b5]">RAM tối đa cho {activeInstance.name} (-Xmx)</span>
-              <div className="flex items-center gap-2.5">
+              <div className="flex flex-wrap items-center gap-2">
                 <button
                   type="button"
                   onClick={() => {
@@ -488,31 +488,96 @@ export function JavaSettingsView({
                   <Sparkles className="h-3 w-3" />
                   <span>Gợi ý RAM tự động</span>
                 </button>
-                <span className="font-mono font-semibold text-emerald-400 tabular-nums">
-                  {activeInstance.ramMb} MB ({(activeInstance.ramMb / 1024).toFixed(1)} GB)
-                </span>
+                <div className="flex items-center gap-1.5">
+                  <input
+                    type="number"
+                    min={1024}
+                    max={32768}
+                    step={256}
+                    value={activeInstance.ramMb}
+                    onChange={(e) => {
+                      const raw = Number(e.target.value);
+                      if (!Number.isFinite(raw)) return;
+                      const nextRam = Math.max(1024, Math.min(32768, Math.round(raw)));
+                      onUpdateInstanceRam(activeInstance.id, nextRam);
+                      onChange({
+                        ...settings,
+                        ramMb: nextRam,
+                        minRamMb: Math.min(settings.minRamMb, nextRam),
+                      });
+                    }}
+                    aria-label="Nhập RAM tối đa (MB)"
+                    className="w-20 rounded-md border border-[#2a3644] bg-[#090c10] px-2 py-1 font-mono text-xs text-emerald-300 text-right tabular-nums focus:border-emerald-500 focus:outline-none"
+                  />
+                  <span className="font-mono font-semibold text-emerald-400 tabular-nums">
+                    MB ({(activeInstance.ramMb / 1024).toFixed(1)} GB)
+                  </span>
+                </div>
               </div>
             </div>
+
+            <div className="flex flex-wrap gap-1.5">
+              {[2, 4, 6, 8, 12, 16, 24].map((gb) => {
+                const mb = gb * 1024;
+                const active = activeInstance.ramMb === mb;
+                return (
+                  <button
+                    key={gb}
+                    type="button"
+                    onClick={() => {
+                      onUpdateInstanceRam(activeInstance.id, mb);
+                      onChange({
+                        ...settings,
+                        ramMb: mb,
+                        minRamMb: Math.min(settings.minRamMb, mb),
+                      });
+                    }}
+                    className={`rounded-md border px-2.5 py-1 text-xs font-mono font-semibold transition-colors ${
+                      active
+                        ? 'border-emerald-500 bg-emerald-500/20 text-emerald-300'
+                        : 'border-[#25313e] bg-[#141a21] text-[#b8c7c9] hover:border-[#394b5e] hover:text-white'
+                    }`}
+                  >
+                    {gb} GB
+                  </button>
+                );
+              })}
+            </div>
+
             <input
               type="range"
-              min={1536}
-              max={16384}
+              min={1024}
+              max={24576}
               step={512}
-              value={activeInstance.ramMb}
+              value={Math.min(24576, activeInstance.ramMb)}
               onChange={(e) => {
                 const nextRam = Number(e.target.value);
                 onUpdateInstanceRam(activeInstance.id, nextRam);
-                onChange({ ...settings, ramMb: nextRam });
+                onChange({
+                  ...settings,
+                  ramMb: nextRam,
+                  minRamMb: Math.min(settings.minRamMb, nextRam),
+                });
               }}
               className="w-full emerald-slider"
             />
+            {activeInstance.ramMb < 2048 && (
+              <p className="text-[11px] text-amber-300">
+                Cảnh báo: RAM dưới 2 GB dễ bị lỗi hết bộ nhớ (OutOfMemory) khi mở game kèm mod.
+              </p>
+            )}
+            {activeInstance.ramMb > 12288 && (
+              <p className="text-[11px] text-amber-300">
+                Lưu ý: cấp quá 12 GB chỉ nên dùng cho gói mod nặng hoặc shader độ phân giải cao.
+              </p>
+            )}
           </div>
 
           <div>
             <div className="flex justify-between text-xs mb-2">
               <span className="text-[#9fb2b5]">RAM khởi đầu (-Xms)</span>
               <span className="font-mono text-[#d4e2e4] tabular-nums">
-                {Math.min(settings.minRamMb, activeInstance.ramMb)} MB
+                {Math.min(settings.minRamMb, activeInstance.ramMb)} MB ({(Math.min(settings.minRamMb, activeInstance.ramMb) / 1024).toFixed(1)} GB)
               </span>
             </div>
             <input

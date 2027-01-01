@@ -1,6 +1,7 @@
-import { useEffect, useMemo, useState } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
 import type {
   ClientModule,
+  ClientUpdateInfo,
   FpsConfig,
   FriendEntry,
   InstalledMod,
@@ -15,6 +16,7 @@ import type {
   WalletState,
 } from './types';
 import {
+  APP_VERSION,
   DEFAULT_FRIENDS,
   DEFAULT_MODULES,
   DEFAULT_WALLET,
@@ -37,7 +39,12 @@ import {
   type LaunchState,
 } from './lib/tauriBridge';
 import { loadLanguage, saveLanguage, type LanguageCode } from './lib/i18n';
-import { fetchMojangVersions } from './lib/api';
+import { checkClientUpdate, fetchMojangVersions, resolveModrinthModBySlug } from './lib/api';
+import {
+  buildInstalledFpsMod,
+  MOD_DEPENDENCY_MAP,
+  sanitizeInstanceModsForCompat,
+} from './lib/fpsOptimizer';
 import {
   loadAccounts,
   loadActiveAccountId,
@@ -207,6 +214,51 @@ export default function App() {
         // fallback versions remain active
       });
   }, [includeSnapshots]);
+
+  const [githubUpdateInfo, setGithubUpdateInfo] = useState<ClientUpdateInfo | null>(null);
+  const notifiedGhKeyRef = useRef<string>('');
+
+  useEffect(() => {
+    let active = true;
+    const checkGithubSilently = async () => {
+      try {
+        const info = await checkClientUpdate(APP_VERSION);
+        if (!active) return;
+        setGithubUpdateInfo(info);
+        if (info.hasUpdate) {
+          const alertKey = `${info.updateReason || ''}:${info.assetFingerprint || ''}:${info.latestCommitSha || ''}`;
+          if (notifiedGhKeyRef.current !== alertKey) {
+            notifiedGhKeyRef.current = alertKey;
+            const msg =
+              info.updateReason === 'asset'
+                ? `File .exe trên GitHub vừa cập nhật (${info.downloadFileName || 'Opsidian Client'})! Nhấn mũi tên cập nhật phía trên.`
+                : info.updateReason === 'commit'
+                  ? `Phát hiện thay đổi file trên GitHub (${info.latestCommitShort || 'main'}): ${info.latestCommitMessage || ''}`
+                  : `Có bản phát hành mới v${info.latestVersion} trên GitHub!`;
+            setToast(msg);
+            setTimeout(() => {
+              setToast((curr) => (curr === msg ? null : curr));
+            }, 6000);
+          }
+        }
+      } catch {
+        // silent background check
+      }
+    };
+
+    const startTimer = setTimeout(() => {
+      void checkGithubSilently();
+    }, 2500);
+    const interval = setInterval(() => {
+      void checkGithubSilently();
+    }, 10 * 60 * 1000);
+
+    return () => {
+      active = false;
+      clearTimeout(startTimer);
+      clearInterval(interval);
+    };
+  }, []);
 
   const showToast = (message: string) => {
     setToast(message);
@@ -385,15 +437,87 @@ export default function App() {
         }));
       });
 
+      // Auto-repair profile mods before launching: remove noisium/c2me & install missing cloth-config / forge-config-api-port
+      const { mods: cleanedMods, removedTitles } = sanitizeInstanceModsForCompat(
+        target.mods,
+        target.mcVersion
+      );
+      let launchMods: InstalledMod[] = [...cleanedMods];
+      const addedDeps: string[] = [];
+
+      if (loaderKey === 'fabric') {
+        const presentKeys = new Set(
+          launchMods
+            .filter((m) => m.enabled)
+            .flatMap((m) => [
+              (m.slug || '').toLowerCase(),
+              (m.projectId || '').toLowerCase(),
+              (m.fileName || '').toLowerCase(),
+            ])
+        );
+        const hasModKey = (slug: string) => {
+          const compact = slug.replace(/-/g, '');
+          for (const k of presentKeys) {
+            if (k === slug || k.includes(slug) || k.includes(compact)) return true;
+          }
+          return false;
+        };
+        const neededDeps = new Map<string, string>();
+        for (const mod of launchMods) {
+          if (!mod.enabled) continue;
+          const slug = (mod.slug || mod.projectId || '').toLowerCase();
+          const deps = MOD_DEPENDENCY_MAP[slug];
+          if (deps) {
+            for (const dep of deps) {
+              if (!hasModKey(dep.slug)) {
+                neededDeps.set(dep.slug, dep.title);
+              }
+            }
+          }
+        }
+        for (const [depSlug, depTitle] of neededDeps.entries()) {
+          setLaunchState((prev) => ({
+            ...prev,
+            stage: 'loader',
+            progress: 72,
+            message: `Đang tự động bổ sung thư viện bắt buộc ${depTitle} cho MC ${target.mcVersion}...`,
+          }));
+          try {
+            const resolved = await resolveModrinthModBySlug(depSlug, target.mcVersion, 'fabric');
+            if (resolved) {
+              const depMod = buildInstalledFpsMod(depSlug, depTitle, resolved.version);
+              launchMods.push(depMod);
+              presentKeys.add(depSlug);
+              presentKeys.add(depMod.fileName.toLowerCase());
+              addedDeps.push(depTitle);
+            }
+          } catch {
+            // Rust backend also has a safety-net dependency resolver
+          }
+        }
+      }
+
+      if (removedTitles.length > 0 || addedDeps.length > 0) {
+        setInstances((prev) =>
+          prev.map((inst) => (inst.id === target.id ? { ...inst, mods: launchMods } : inst))
+        );
+      }
+
+      const targetForLaunch: MinecraftInstance = {
+        ...target,
+        mods: launchMods,
+      };
+
       const resolvedJvmArgs = getResolvedJvmArgs(javaSettings, fpsConfig, activeAccount.type);
       const payload = buildTauriLaunchPayload(
-        target,
+        targetForLaunch,
         activeAccount,
         javaSettings.javaPath,
         resolvedJvmArgs,
         modules,
         javaSettings.gameDir || '.opsidian-client',
-        quickPlayServer
+        quickPlayServer,
+        javaSettings.minRamMb
       );
 
       // Show progressive 4-step feedback into .opsidian-client while Rust executes
@@ -550,9 +674,15 @@ export default function App() {
   };
 
   const handleUpdateInstanceRam = (instanceId: string, ramMb: number) => {
+    const safeMax = Math.max(1024, Math.min(32768, Math.round(ramMb)));
     setInstances((prev) =>
-      prev.map((inst) => (inst.id === instanceId ? { ...inst, ramMb } : inst))
+      prev.map((inst) => (inst.id === instanceId ? { ...inst, ramMb: safeMax } : inst))
     );
+    setJavaSettings((prev) => ({
+      ...prev,
+      ramMb: safeMax,
+      minRamMb: Math.min(prev.minRamMb, safeMax),
+    }));
   };
 
   const handleExportBackup = () => {
@@ -895,6 +1025,8 @@ export default function App() {
         instances={instances}
         targetInstanceId={updaterTargetId || activeInstance.id}
         mcVersions={mcVersions}
+        initialClientInfo={githubUpdateInfo}
+        onClientInfoChange={setGithubUpdateInfo}
         onClose={() => setUpdaterOpen(false)}
         onSelectTargetInstance={setUpdaterTargetId}
         onUpgradeInstance={handleUpgradeInstance}
@@ -907,7 +1039,7 @@ export default function App() {
         instancesCount={instances.length}
         coins={wallet.coins}
         unreadFriendsCount={unreadFriendsCount}
-        hasVersionUpdate={Boolean(activeNewerPatch)}
+        hasVersionUpdate={Boolean(activeNewerPatch || githubUpdateInfo?.hasUpdate)}
         swordCursorEnabled={javaSettings.swordCursorEnabled}
         swordSoundEnabled={javaSettings.swordSoundEnabled}
         lang={lang}
@@ -925,7 +1057,12 @@ export default function App() {
           }))
         }
         onOpenCommandPalette={() => setPaletteOpen(true)}
-        onOpenUpdater={() => openUpdater(activeInstance.id, activeNewerPatch ? 'mc' : 'client')}
+        onOpenUpdater={() =>
+          openUpdater(
+            activeInstance.id,
+            githubUpdateInfo?.hasUpdate ? 'client' : activeNewerPatch ? 'mc' : 'client'
+          )
+        }
         onOpenDownloadPage={openDownloadPage}
       />
 
@@ -953,6 +1090,7 @@ export default function App() {
               onFixJavaTarget={(target) =>
                 setJavaSettings((prev) => ({ ...prev, javaTarget: target }))
               }
+              onUpdateInstanceRam={handleUpdateInstanceRam}
               onOpenCrashAnalyzer={() => setCrashOpen(true)}
               newerPatchVersion={activeNewerPatch}
               onOpenUpdater={() => openUpdater(activeInstance.id, 'mc')}

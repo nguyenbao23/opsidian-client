@@ -66,10 +66,28 @@ export interface PlayerAccount {
   lastUsedAt: string;
 }
 
+export interface ClientChangedFile {
+  filename: string;
+  status: string;
+  changes: number;
+}
+
 export interface ClientUpdateInfo {
   currentVersion: string;
   latestVersion: string;
   hasUpdate: boolean;
+  updateReason?: 'release' | 'asset' | 'commit' | 'none';
+  hasAssetUpdate?: boolean;
+  hasRepoCommitUpdate?: boolean;
+  assetUpdatedAt?: string;
+  assetSize?: number;
+  assetFingerprint?: string;
+  latestCommitSha?: string;
+  latestCommitShort?: string;
+  latestCommitMessage?: string;
+  latestCommitDate?: string;
+  latestCommitUrl?: string;
+  changedFiles?: ClientChangedFile[];
   releaseName: string;
   notes: string;
   publishedAt?: string;
