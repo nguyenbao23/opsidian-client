@@ -397,7 +397,6 @@ export async function resolveModrinthModBySlug(
         : [];
       if (
         supportedLoaders.includes(targetLoader) &&
-        loaders.length > 0 &&
         !loaders.includes(targetLoader)
       ) {
         return null;

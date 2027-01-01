@@ -566,8 +566,13 @@ if errorlevel 1 (
   exit /b 1
 )
 echo Dang khoi chay Opsidian Client...
-java -Dfile.encoding=UTF-8 OpsidianClient
-pause
+where javaw >nul 2>nul
+if errorlevel 1 (
+  java -Dfile.encoding=UTF-8 OpsidianClient
+  pause
+) else (
+  start "" javaw -Dfile.encoding=UTF-8 OpsidianClient
+)
 `;
 }
 
