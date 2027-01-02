@@ -53,6 +53,7 @@ jobs:
           $conf | ConvertTo-Json -Depth 12 | Set-Content $confPath -Encoding UTF8
 
           cargo add serde_json --manifest-path src-tauri/Cargo.toml
+          cargo add discord-rich-presence --manifest-path src-tauri/Cargo.toml
 
           # Use the real Opsidian Client icon asset
           $iconCandidates = @(
