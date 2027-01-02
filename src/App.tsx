@@ -25,7 +25,7 @@ import {
   findNewerPatchInSeries,
   getRequiredJavaVersion,
   getResolvedJvmArgs,
-  GITHUB_REPO_URL,
+  DOWNLOAD_PAGE_URL,
   LOADER_LABELS,
   MC_UI_THEMES,
   NEWS_ITEMS,
@@ -1008,7 +1008,7 @@ export default function App() {
   };
 
   const openDownloadPage = () => {
-    void openExternalUrl(GITHUB_REPO_URL);
+    void openExternalUrl(DOWNLOAD_PAGE_URL);
   };
 
   return (

@@ -156,7 +156,7 @@ jobs:
             } finally {
               if (Test-Path $tmp) { Remove-Item -Force $tmp -ErrorAction SilentlyContinue }
             }
-            throw "Không thể tải dữ liệu từ: $Url"
+            throw "Failed to download JSON from: $Url"
           }
 
           function Test-RulesAllowWindows {
@@ -284,13 +284,13 @@ jobs:
           }
 
           # 1. Mojang Version Manifest & Version JSON
-          Emit-Progress "manifest" 12 "Đang tải version manifest Minecraft $version..."
+          Emit-Progress "manifest" 12 "Loading Minecraft $version version manifest..."
           if (-Not (Test-Path $versionJsonPath) -or ((Get-Item $versionJsonPath).Length -lt 100)) {
             $manifestUrl = "https://launchermeta.mojang.com/mc/game/version_manifest_v2.json"
             $manifest = (Get-JsonText -Url $manifestUrl) | ConvertFrom-Json
             $entry = $manifest.versions | Where-Object { $_.id -eq $version } | Select-Object -First 1
             if (-Not $entry) {
-              throw "Không tìm thấy phiên bản Minecraft '$version' trên máy chủ Mojang."
+              throw "Minecraft version '$version' not found on Mojang servers."
             }
             $verJsonText = Get-JsonText -Url $entry.url
             Write-Utf8NoBom -Path $versionJsonPath -Content $verJsonText
@@ -298,10 +298,10 @@ jobs:
           $verJson = ([System.IO.File]::ReadAllText($versionJsonPath, [System.Text.Encoding]::UTF8)) | ConvertFrom-Json
 
           # 2. Client JAR
-          Emit-Progress "manifest" 24 "Đang tải Minecraft $version client.jar..."
+          Emit-Progress "manifest" 24 "Downloading Minecraft $version client.jar..."
           $clientUrl = $verJson.downloads.client.url
           if (-Not (Download-File -Url $clientUrl -OutPath $versionJarPath -MinSize 100000)) {
-            throw "Không thể tải tệp client.jar cho Minecraft $version. Kiểm tra kết nối mạng."
+            throw "Failed to download client.jar for Minecraft $version. Please check your network."
           }
 
           # 3. Classpath map (keyed by group:artifact to avoid duplicate/conflicting JARs)
@@ -309,7 +309,7 @@ jobs:
           $libList = $verJson.libraries
           $totalLibs = [Math]::Max(1, $libList.Count)
           $libIdx = 0
-          Emit-Progress "assets" 32 "Đang tải thư viện Windows cho Minecraft $version ($totalLibs mục)..."
+          Emit-Progress "assets" 32 "Downloading Windows libraries for Minecraft $version ($totalLibs items)..."
           foreach ($lib in $libList) {
             $libIdx++
             if (-Not (Test-RulesAllowWindows -Rules $lib.rules)) { continue }
@@ -319,7 +319,7 @@ jobs:
               $relPath = [string]$art.path
               $destPath = Join-Path $libsDir ($relPath.Replace('/', '\'))
               if (-Not (Download-File -Url $art.url -OutPath $destPath -MinSize 1)) {
-                throw "Không thể tải thư viện: $($lib.name)"
+                throw "Failed to download library: $($lib.name)"
               }
               $key = Get-LibKey -Coord ([string]$lib.name)
               $cpMap[$key] = $destPath
@@ -342,7 +342,7 @@ jobs:
 
             if (($libIdx % 12) -eq 0) {
               $p = 32 + [int](($libIdx / $totalLibs) * 18)
-              Emit-Progress "assets" $p "Đang tải thư viện ($libIdx/$totalLibs)..."
+              Emit-Progress "assets" $p "Downloading libraries ($libIdx/$totalLibs)..."
             }
           }
 
@@ -350,9 +350,9 @@ jobs:
           $assetIndexId = [string]$verJson.assetIndex.id
           $assetIndexUrl = [string]$verJson.assetIndex.url
           $assetIndexPath = Join-Path $indexesDir "$assetIndexId.json"
-          Emit-Progress "assets" 52 "Đang tải chỉ mục tài nguyên (Asset Index $assetIndexId)..."
+          Emit-Progress "assets" 52 "Downloading Asset Index $assetIndexId..."
           if (-Not (Download-File -Url $assetIndexUrl -OutPath $assetIndexPath -MinSize 100)) {
-            throw "Không thể tải Asset Index $assetIndexId từ Mojang."
+            throw "Failed to download Asset Index $assetIndexId from Mojang."
           }
 
           $assetIndexJson = ([System.IO.File]::ReadAllText($assetIndexPath, [System.Text.Encoding]::UTF8)) | ConvertFrom-Json
@@ -372,7 +372,7 @@ jobs:
 
           if ($missingAssets.Count -gt 0) {
             $toFetch = $missingAssets.Count
-            Emit-Progress "assets" 55 "Đang tải tài nguyên game ($toFetch tệp còn thiếu)..."
+            Emit-Progress "assets" 55 "Downloading game assets ($toFetch missing files)..."
             $throttle = if ($lowRamMode) { 6 } else { 10 }
             $pool = [runspacefactory]::CreateRunspacePool(1, $throttle)
             $pool.Open()
@@ -414,7 +414,7 @@ jobs:
               $doneCount++
               if (($doneCount % 80) -eq 0 -or $doneCount -eq $toFetch) {
                 $p = 55 + [int](($doneCount / $toFetch) * 14)
-                Emit-Progress "assets" $p "Đang tải tài nguyên game ($doneCount/$toFetch)..."
+                Emit-Progress "assets" $p "Downloading game assets ($doneCount/$toFetch)..."
               }
             }
             $pool.Close()
@@ -428,11 +428,11 @@ jobs:
 
           if ($loader -eq "fabric") {
             $loaderLabel = "Fabric"
-            Emit-Progress "loader" 72 "Đang cài đặt Fabric Loader cho Minecraft $version..."
+            Emit-Progress "loader" 72 "Installing Fabric Loader for Minecraft $version..."
             $fabricMetaUrl = "https://meta.fabricmc.net/v2/versions/loader/$version"
             $fabricList = (Get-JsonText -Url $fabricMetaUrl) | ConvertFrom-Json
             if (-Not $fabricList -or $fabricList.Count -eq 0) {
-              throw "Fabric chưa hỗ trợ phiên bản Minecraft $version."
+              throw "Fabric does not support Minecraft version $version yet."
             }
             $chosen = $fabricList | Where-Object { $_.loader.stable -eq $true } | Select-Object -First 1
             if (-Not $chosen) { $chosen = $fabricList[0] }
@@ -457,7 +457,7 @@ jobs:
                 # Fallback to Maven Central
                 $centralUrl = "https://repo1.maven.org/maven2/$rel"
                 if (-Not (Download-File -Url $centralUrl -OutPath $dest -MinSize 1)) {
-                  throw "Không thể tải thư viện Fabric: $coord"
+                  throw "Failed to download Fabric library: $coord"
                 }
               }
               $key = Get-LibKey -Coord $coord
@@ -465,11 +465,11 @@ jobs:
             }
           } elseif ($loader -eq "quilt") {
             $loaderLabel = "Quilt"
-            Emit-Progress "loader" 72 "Đang cài đặt Quilt Loader cho Minecraft $version..."
+            Emit-Progress "loader" 72 "Installing Quilt Loader for Minecraft $version..."
             $quiltMetaUrl = "https://meta.quiltmc.org/v3/versions/loader/$version"
             $quiltList = (Get-JsonText -Url $quiltMetaUrl) | ConvertFrom-Json
             if (-Not $quiltList -or $quiltList.Count -eq 0) {
-              throw "Quilt chưa hỗ trợ phiên bản Minecraft $version."
+              throw "Quilt does not support Minecraft version $version yet."
             }
             $loaderVer = [string]$quiltList[0].loader.version
             $launchVersionId = "quilt-$version"
@@ -489,7 +489,7 @@ jobs:
               if (-Not (Download-File -Url "$baseUrl/$rel" -OutPath $dest -MinSize 1)) {
                 $centralUrl = "https://repo1.maven.org/maven2/$rel"
                 if (-Not (Download-File -Url $centralUrl -OutPath $dest -MinSize 1)) {
-                  throw "Không thể tải thư viện Quilt: $coord"
+                  throw "Failed to download Quilt library: $coord"
                 }
               }
               $key = Get-LibKey -Coord $coord
@@ -498,7 +498,7 @@ jobs:
           }
 
           # 6. Mods cleanup & download (skip RAM-heavy mods in 2GB RAM mode)
-          Emit-Progress "loader" 82 "Đang đồng bộ mod vào .opsidian-client/mods..."
+          Emit-Progress "loader" 82 "Syncing mods into .opsidian-client/mods..."
           $heavyKeywords = @('c2me', 'vmp', 'distanthorizons', 'distant-horizons', 'journeymap')
           if ($autoClean -or $lowRamMode) {
             Get-ChildItem -Path $modsDir -Filter "*.jar" -ErrorAction SilentlyContinue | ForEach-Object {
@@ -569,7 +569,7 @@ jobs:
           }
           $resultFile = Join-Path $clientDir "opsidian-launch-result.json"
           Write-Utf8NoBom -Path $resultFile -Content ($result | ConvertTo-Json -Depth 5)
-          Emit-Progress "java" 90 "Đã chuẩn bị xong Minecraft $version ($loaderLabel). Đang khởi động Java..."
+          Emit-Progress "java" 90 "Prepared Minecraft $version ($loaderLabel). Launching Java..."
           '@
           Set-Content -Path "src-tauri/opsidian-bootstrap.ps1" -Value $bootstrapPs1 -Encoding UTF8
 
@@ -834,7 +834,7 @@ jobs:
                   "$ErrorActionPreference='Stop'; [Net.ServicePointManager]::SecurityProtocol=[Net.SecurityProtocolType]::Tls12; $ProgressPreference='SilentlyContinue'; \
                    $u='{url}'; $z='{zip}'; $d='{dest}'; \
                    if (Get-Command curl.exe -ErrorAction SilentlyContinue) {{ & curl.exe -fsSL --retry 2 -o $z $u }} else {{ Invoke-WebRequest -UseBasicParsing -Uri $u -OutFile $z }}; \
-                   if (-Not (Test-Path $z) -or (Get-Item $z).Length -lt 1000000) {{ throw 'Tệp tải về bị lỗi hoặc không đầy đủ' }}; \
+                   if (-Not (Test-Path $z) -or (Get-Item $z).Length -lt 1000000) {{ throw 'Downloaded Java archive is corrupted or incomplete' }}; \
                    Expand-Archive -Path $z -DestinationPath $d -Force; \
                    Remove-Item $z -Force -ErrorAction SilentlyContinue",
                   url = url,
@@ -1017,7 +1017,8 @@ jobs:
               let result_path = client_dir.join("opsidian-launch-result.json");
               let _ = fs::remove_file(&result_path);
 
-              fs::write(&script_path, BOOTSTRAP_PS1)
+              let bom_script = format!("\u{feff}{}", BOOTSTRAP_PS1.trim_start_matches('\u{feff}'));
+              fs::write(&script_path, bom_script)
                   .map_err(|e| format!("Không thể ghi script cài đặt: {}", e))?;
 
               let bootstrap_cfg = json!({
@@ -1327,6 +1328,159 @@ jobs:
               ))
           }
 
+          fn emit_update_progress(app: &tauri::AppHandle, stage: &str, progress: i32, message: &str) {
+              let _ = app.emit(
+                  "update-progress",
+                  json!({
+                      "stage": stage,
+                      "progress": progress,
+                      "message": message
+                  }),
+              );
+          }
+
+          fn self_update_sync(
+              app: &tauri::AppHandle,
+              download_url: Option<String>,
+              file_name: Option<String>,
+              _version: Option<String>,
+          ) -> Result<String, String> {
+              let mut url = download_url.unwrap_or_default().trim().to_string();
+              let mut fname = file_name
+                  .unwrap_or_default()
+                  .replace(['\\', '/', ':', '*', '?', '"', '<', '>', '|'], "_");
+
+              emit_update_progress(app, "downloading", 10, "Đang kiểm tra tệp cài đặt mới nhất trên GitHub...");
+
+              if url.is_empty() {
+                  let api_ps = "[Net.ServicePointManager]::SecurityProtocol=[Net.SecurityProtocolType]::Tls12; \
+                      $r=Invoke-RestMethod -Uri 'https://api.github.com/repos/nguyenbao23/opsidian-client/releases/latest' -Headers @{'User-Agent'='OpsidianClient/1.2.0'}; \
+                      $a=$r.assets | Where-Object { $_.name -like '*.exe' } | Select-Object -First 1; \
+                      if ($a) { Write-Output ($a.browser_download_url + '|' + $a.name) }";
+                  let out = Command::new("powershell")
+                      .args(["-NoProfile", "-ExecutionPolicy", "Bypass", "-Command", api_ps])
+                      .creation_flags(CREATE_NO_WINDOW)
+                      .output()
+                      .map_err(|e| format!("Không thể kết nối GitHub: {}", e))?;
+                  let line = String::from_utf8_lossy(&out.stdout).trim().to_string();
+                  if let Some((u, n)) = line.split_once('|') {
+                      url = u.trim().to_string();
+                      if fname.is_empty() {
+                          fname = n.trim().to_string();
+                      }
+                  }
+              }
+
+              if url.is_empty() {
+                  return Err("Không tìm thấy tệp cài đặt (.exe) trên GitHub Releases.".to_string());
+              }
+              if !url.starts_with("https://github.com/nguyenbao23/opsidian-client/")
+                  && !url.starts_with("https://objects.githubusercontent.com/")
+              {
+                  return Err("Đường dẫn tải bản cập nhật không hợp lệ.".to_string());
+              }
+              if fname.is_empty() || !fname.to_lowercase().ends_with(".exe") {
+                  fname = "Opsidian-Client-setup.exe".to_string();
+              }
+
+              let temp_dir = std::env::temp_dir().join("opsidian-update");
+              let _ = fs::create_dir_all(&temp_dir);
+              let installer_path = temp_dir.join(&fname);
+              let _ = fs::remove_file(&installer_path);
+
+              emit_update_progress(app, "downloading", 35, &format!("Đang tải {} từ GitHub...", fname));
+
+              let dl_ps = format!(
+                  "$ErrorActionPreference='Stop'; [Net.ServicePointManager]::SecurityProtocol=[Net.SecurityProtocolType]::Tls12; $ProgressPreference='SilentlyContinue'; \
+                   $u='{url}'; $p='{dest}'; \
+                   if (Get-Command curl.exe -ErrorAction SilentlyContinue) {{ & curl.exe -fsSL --retry 2 --connect-timeout 15 --max-time 300 -o $p $u }} else {{ Invoke-WebRequest -UseBasicParsing -Uri $u -OutFile $p }}; \
+                   if (-Not (Test-Path $p) -or (Get-Item $p).Length -lt 1000000) {{ throw 'Downloaded installer is invalid or incomplete' }}; \
+                   Unblock-File -Path $p -ErrorAction SilentlyContinue",
+                  url = url.replace('\'', "''"),
+                  dest = installer_path.to_string_lossy().replace('\'', "''")
+              );
+
+              let dl_out = Command::new("powershell")
+                  .args(["-NoProfile", "-ExecutionPolicy", "Bypass", "-WindowStyle", "Hidden", "-Command", &dl_ps])
+                  .creation_flags(CREATE_NO_WINDOW)
+                  .output()
+                  .map_err(|e| format!("Lỗi chạy trình tải cập nhật: {}", e))?;
+
+              if !dl_out.status.success() {
+                  let err_txt = String::from_utf8_lossy(&dl_out.stderr).trim().to_string();
+                  return Err(format!(
+                      "Tải bản cập nhật thất bại: {}",
+                      if err_txt.is_empty() { "Vui lòng kiểm tra mạng và thử lại.".to_string() } else { err_txt }
+                  ));
+              }
+
+              emit_update_progress(app, "installing", 82, "Đang cài đặt phiên bản mới và khởi động lại...");
+
+              let current_exe = std::env::current_exe()
+                  .map(|p| p.to_string_lossy().to_string())
+                  .unwrap_or_default();
+
+              let helper_ps = temp_dir.join("run-update.ps1");
+              let helper_body = format!(
+                  "\u{feff}$ErrorActionPreference='SilentlyContinue'\r\n\
+                   Start-Sleep -Milliseconds 1500\r\n\
+                   $installer = '{inst}'\r\n\
+                   $appExe = '{exe}'\r\n\
+                   if (Test-Path $installer) {{\r\n\
+                     $proc = Start-Process -FilePath $installer -ArgumentList '/S' -PassThru -Wait\r\n\
+                     if ($proc.ExitCode -ne 0) {{\r\n\
+                       Start-Process -FilePath $installer -Wait\r\n\
+                     }}\r\n\
+                   }}\r\n\
+                   if ($appExe -and (Test-Path $appExe)) {{\r\n\
+                     Start-Process -FilePath $appExe\r\n\
+                   }}\r\n",
+                  inst = installer_path.to_string_lossy().replace('\'', "''"),
+                  exe = current_exe.replace('\'', "''")
+              );
+
+              fs::write(&helper_ps, helper_body)
+                  .map_err(|e| format!("Không thể tạo trình cài đặt tạm: {}", e))?;
+
+              Command::new("powershell")
+                  .args([
+                      "-NoProfile",
+                      "-ExecutionPolicy",
+                      "Bypass",
+                      "-WindowStyle",
+                      "Hidden",
+                      "-File",
+                      &helper_ps.to_string_lossy(),
+                  ])
+                  .creation_flags(CREATE_NO_WINDOW)
+                  .spawn()
+                  .map_err(|e| format!("Không thể mở trình cài đặt cập nhật: {}", e))?;
+
+              emit_update_progress(app, "restarting", 100, "Đang khởi động lại Opsidian Client...");
+
+              let app_clone = app.clone();
+              thread::spawn(move || {
+                  thread::sleep(Duration::from_millis(600));
+                  app_clone.exit(0);
+              });
+
+              Ok("Đang tự động cài đặt bản mới và mở lại Opsidian Client...".to_string())
+          }
+
+          #[tauri::command]
+          async fn self_update_app(
+              app: tauri::AppHandle,
+              download_url: Option<String>,
+              file_name: Option<String>,
+              version: Option<String>,
+          ) -> Result<String, String> {
+              tauri::async_runtime::spawn_blocking(move || {
+                  self_update_sync(&app, download_url, file_name, version)
+              })
+              .await
+              .map_err(|e| format!("Lỗi luồng cập nhật: {}", e))?
+          }
+
           #[cfg_attr(mobile, tauri::mobile_entry_point)]
           pub fn run() {
               tauri::Builder::default()
@@ -1337,7 +1491,8 @@ jobs:
                       open_client_dir,
                       open_minecraft_dir,
                       open_url,
-                      launch_minecraft
+                      launch_minecraft,
+                      self_update_app
                   ])
                   .run(tauri::generate_context!())
                   .expect("error while running tauri application");

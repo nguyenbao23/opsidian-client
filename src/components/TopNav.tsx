@@ -23,7 +23,7 @@ import {
   VolumeX,
 } from 'lucide-react';
 import type { NavView, PlayerAccount } from '../types';
-import { getAccountTypeLabel, resolveAccountAvatar } from '../lib/constants';
+import { DOWNLOAD_PAGE_URL, getAccountTypeLabel, resolveAccountAvatar } from '../lib/constants';
 import { LANGUAGES, TRANSLATIONS, type LanguageCode } from '../lib/i18n';
 import { OpsidianLogo } from './OpsidianLogo';
 import { SafeImage } from './SafeImage';
@@ -279,7 +279,7 @@ export function TopNav({
           </button>
 
           <a
-            href="https://github.com/nguyenbao23/opsidian-client"
+            href={DOWNLOAD_PAGE_URL}
             target="_blank"
             rel="noopener noreferrer"
             onClick={(e) => {

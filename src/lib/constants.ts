@@ -19,6 +19,7 @@ import type {
 export const APP_VERSION = '1.2.0';
 export const GITHUB_REPO_URL = 'https://github.com/nguyenbao23/opsidian-client';
 export const GITHUB_RELEASES_URL = 'https://github.com/nguyenbao23/opsidian-client/releases';
+export const DOWNLOAD_PAGE_URL = 'https://opsidian-client-web.nguyenbaokpk123.workers.dev/';
 
 export const ASSETS = {
   heroLandscape: '/src/assets/images/hero_minecraft_landscape_1798614797110.jpg',

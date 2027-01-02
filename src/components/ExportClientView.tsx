@@ -283,14 +283,14 @@ public class OpsidianClient extends JFrame {
         </div>
       </section>
 
-      {/* GitHub Releases Banner */}
+      {/* Download Page Banner */}
       <section className="flex flex-col sm:flex-row sm:items-center justify-between gap-4 rounded-xl border border-emerald-500/30 bg-gradient-to-r from-emerald-500/12 via-[#0f171a] to-violet-500/10 p-5">
         <div className="space-y-1">
           <h2 className="font-display text-base font-bold text-[#f3f7f6]">
-            Trang chủ &amp; Tải về trên GitHub
+            Trang tải chính thức Opsidian Client
           </h2>
           <p className="text-xs text-[#9cb2b5] leading-relaxed">
-            Mở trực tiếp kho mã nguồn và bản phát hành github.com/nguyenbao23/opsidian-client trong trình duyệt mặc định.
+            Mở trực tiếp trang tải opsidian-client-web.nguyenbaokpk123.workers.dev trong trình duyệt mặc định.
           </p>
         </div>
         <button
@@ -299,7 +299,7 @@ public class OpsidianClient extends JFrame {
           className="inline-flex items-center justify-center gap-2 px-5 py-2.5 rounded-lg bg-[#111920] hover:bg-emerald-500 hover:text-[#061510] border border-emerald-500/40 text-xs font-bold text-emerald-300 transition-colors whitespace-nowrap shrink-0"
         >
           <ExternalLink className="h-4 w-4" />
-          <span>Mở GitHub</span>
+          <span>Mở trang tải</span>
         </button>
       </section>
 

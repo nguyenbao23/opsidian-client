@@ -144,7 +144,13 @@ export function VersionUpdateModal({
       })
       .catch((err) => {
         if (active) {
-          setClientErr(err instanceof Error ? err.message : 'Không thể kiểm tra bản cập nhật.');
+          setClientErr(
+            typeof err === 'string' && err.trim()
+              ? err.trim()
+              : err instanceof Error
+                ? err.message
+                : 'Không thể kiểm tra bản cập nhật.'
+          );
         }
       })
       .finally(() => {
@@ -246,7 +252,13 @@ export function VersionUpdateModal({
       setClientInfo(info);
       onClientInfoChange?.(info);
     } catch (err) {
-      setClientErr(err instanceof Error ? err.message : 'Không thể kiểm tra bản cập nhật.');
+      setClientErr(
+        typeof err === 'string' && err.trim()
+          ? err.trim()
+          : err instanceof Error
+            ? err.message
+            : 'Không thể kiểm tra bản cập nhật.'
+      );
     } finally {
       setCheckingClient(false);
     }
@@ -299,11 +311,25 @@ export function VersionUpdateModal({
       setSelfUpdateMsg(msg || 'Đang tự động cài đặt và mở lại Opsidian Client...');
     } catch (err) {
       setSelfUpdating(false);
-      setClientErr(
-        err instanceof Error
-          ? err.message
-          : 'Không thể tự cập nhật trực tiếp. Bạn có thể bấm tải thủ công hoặc cập nhật lại bản cài .exe mới nhất.'
-      );
+      const rawErr =
+        typeof err === 'string' && err.trim()
+          ? err.trim()
+          : err instanceof Error && err.message.trim()
+            ? err.message.trim()
+            : '';
+      if (/not found/i.test(rawErr) && /self_update_app/i.test(rawErr)) {
+        setClientErr(
+          'Bản .exe hiện tại trên máy bạn là bản cũ chưa có tính năng tự cập nhật trong app. Đang mở trình duyệt để tải bản .exe mới — từ bản sau nút này sẽ tự động cập nhật hoàn toàn!'
+        );
+        if (clientInfo?.downloadUrl) {
+          void openExternalUrl(clientInfo.downloadUrl);
+        }
+      } else {
+        setClientErr(
+          rawErr ||
+            'Không thể tự cập nhật trực tiếp. Bạn có thể bấm tải thủ công hoặc cập nhật lại bản cài .exe mới nhất.'
+        );
+      }
     }
   };
 
