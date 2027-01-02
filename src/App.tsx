@@ -37,6 +37,7 @@ import {
   launchMinecraftViaTauri,
   openExternalUrl,
   openMinecraftDir,
+  subscribeGameCrashed,
   subscribeLaunchProgress,
   type LaunchStageKey,
   type LaunchState,
@@ -211,6 +212,30 @@ export default function App() {
     window.addEventListener('keydown', onKeyDown);
     return () => window.removeEventListener('keydown', onKeyDown);
   }, []);
+
+  useEffect(() => {
+    if (!isTauriRuntime()) return;
+    let active = true;
+    let unlisten: (() => void) | null = null;
+    void subscribeGameCrashed((evt) => {
+      if (!active) return;
+      const ver = evt.version || activeInstance.mcVersion;
+      const codeText =
+        typeof evt.exitCode === 'number' ? ` (mã thoát ${evt.exitCode})` : '';
+      showToast(`Minecraft ${ver} bị văng sau màn hình chờ${codeText}. Đang mở trình chẩn đoán lỗi...`);
+      setCrashOpen(true);
+    }).then((fn) => {
+      if (!active) {
+        fn();
+      } else {
+        unlisten = fn;
+      }
+    });
+    return () => {
+      active = false;
+      if (unlisten) unlisten();
+    };
+  }, [activeInstance.mcVersion]);
 
   useEffect(() => {
     fetchMojangVersions(includeSnapshots)

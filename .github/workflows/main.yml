@@ -218,12 +218,12 @@ jobs:
           }
 
           function Apply-LowRamOptions {
-            param([string]$OptionsPath)
+            param([string]$OptionsPath, [bool]$IsLegacyGpu = $false)
             $desired = [ordered]@{
               'renderDistance' = '6'
               'simulationDistance' = '5'
               'graphicsMode' = '0'
-              'clouds' = '"false"'
+              'renderClouds' = '"false"'
               'particles' = '2'
               'entityDistanceScaling' = '0.75'
               'mipmapLevels' = '0'
@@ -232,6 +232,17 @@ jobs:
               'ao' = 'false'
               'entityShadows' = 'false'
               'maxFps' = '120'
+              'menuBackgroundBlurriness' = '0'
+              'pauseOnLostFocus' = 'false'
+              'darkMojangStudiosBackground' = 'false'
+            }
+            if (-Not $lowRamMode -and $IsLegacyGpu) {
+              $desired = [ordered]@{
+                'menuBackgroundBlurriness' = '0'
+                'mipmapLevels' = '0'
+                'pauseOnLostFocus' = 'false'
+                'darkMojangStudiosBackground' = 'false'
+              }
             }
             $lines = @()
             $seen = @{}
@@ -240,6 +251,7 @@ jobs:
               foreach ($line in $existing) {
                 if ($line -match '^([^:]+):(.*)$') {
                   $k = $Matches[1]
+                  if ($k -eq 'clouds') { continue }
                   if ($desired.Contains($k)) {
                     $lines += ("{0}:{1}" -f $k, $desired[$k])
                     $seen[$k] = $true
@@ -257,6 +269,55 @@ jobs:
               }
             }
             Write-Utf8NoBom -Path $OptionsPath -Content ($lines -join "`n")
+          }
+
+          function Apply-LegacyGpuSafeConfigs {
+            param([string]$ConfigDir)
+            try {
+              if (-Not (Test-Path $ConfigDir)) {
+                New-Item -ItemType Directory -Force -Path $ConfigDir | Out-Null
+              }
+              $sodiumPath = Join-Path $ConfigDir "sodium-options.json"
+              $sodiumCfg = @{
+                performance = @{
+                  chunk_builder_threads = 1
+                  always_defer_chunk_updates_v2 = $true
+                  animate_only_visible_textures = $true
+                  use_entity_culling = $true
+                  use_fog_occlusion = $true
+                  use_block_face_culling = $true
+                  use_no_error_g_l_context = $false
+                }
+                advanced = @{
+                  enable_memory_tracing = $false
+                  use_advanced_staging_buffers = $false
+                  cpu_render_ahead_limit = 2
+                }
+                notifications = @{
+                  has_cleared_donation_button = $false
+                  has_seen_donation_prompt = $false
+                }
+              }
+              if (Test-Path $sodiumPath) {
+                try {
+                  $raw = Get-Content -Path $sodiumPath -Raw -Encoding UTF8 -ErrorAction SilentlyContinue
+                  if ($raw) {
+                    $existing = $raw | ConvertFrom-Json -ErrorAction Stop
+                    if ($existing.performance) {
+                      $existing.performance | Add-Member -NotePropertyName 'chunk_builder_threads' -NotePropertyValue 1 -Force
+                      $existing.performance | Add-Member -NotePropertyName 'use_no_error_g_l_context' -NotePropertyValue $false -Force
+                    }
+                    if ($existing.advanced) {
+                      $existing.advanced | Add-Member -NotePropertyName 'use_advanced_staging_buffers' -NotePropertyValue $false -Force
+                      $existing.advanced | Add-Member -NotePropertyName 'cpu_render_ahead_limit' -NotePropertyValue 2 -Force
+                    }
+                    Write-Utf8NoBom -Path $sodiumPath -Content ($existing | ConvertTo-Json -Depth 6)
+                    return
+                  }
+                } catch {}
+              }
+              Write-Utf8NoBom -Path $sodiumPath -Content ($sodiumCfg | ConvertTo-Json -Depth 6)
+            } catch {}
           }
 
           $cfgRaw = [System.IO.File]::ReadAllText($ConfigPath, [System.Text.Encoding]::UTF8)
@@ -510,8 +571,9 @@ jobs:
             }
           } catch {}
           $skipIris = ($lowRamMode -or $isLegacyIntelGpu)
+          $skipUnsafeTitleMods = $isLegacyIntelGpu
 
-          if ($autoClean -or $lowRamMode -or $skipIris) {
+          if ($autoClean -or $lowRamMode -or $skipIris -or $skipUnsafeTitleMods) {
             Get-ChildItem -Path $modsDir -Filter "*.jar" -ErrorAction SilentlyContinue | ForEach-Object {
               $fname = $_.Name.ToLowerInvariant()
               $remove = $false
@@ -526,6 +588,9 @@ jobs:
                 }
               }
               if ($skipIris -and $fname -match '^iris[-_+]') {
+                $remove = $true
+              }
+              if ($skipUnsafeTitleMods -and ($fname.Contains("immediatelyfast") -or $fname -match '^rrls[-_+]' -or $fname.Contains("remove-reloading-screen"))) {
                 $remove = $true
               }
               if ($lowRamMode) {
@@ -560,6 +625,10 @@ jobs:
                 $skippedMods += $fn
                 continue
               }
+              if ($skipUnsafeTitleMods -and ($slug -eq 'immediatelyfast' -or $slug -eq 'rrls' -or $fnLow.Contains("immediatelyfast") -or $fnLow -match '^rrls[-_+]' -or $fnLow.Contains("remove-reloading-screen"))) {
+                $skippedMods += $fn
+                continue
+              }
               if ($lowRamMode) {
                 $isHeavy = $false
                 foreach ($hk in $heavyKeywords) {
@@ -577,9 +646,10 @@ jobs:
             }
           }
 
-          # 7. Tune options.txt automatically for 2GB RAM PCs
-          if ($lowRamMode) {
-            Apply-LowRamOptions -OptionsPath (Join-Path $clientDir "options.txt")
+          # 7. Tune options.txt and Sodium config for 2GB RAM / legacy Intel HD Graphics PCs
+          if ($lowRamMode -or $isLegacyIntelGpu) {
+            Apply-LowRamOptions -OptionsPath (Join-Path $clientDir "options.txt") -IsLegacyGpu $isLegacyIntelGpu
+            Apply-LegacyGpuSafeConfigs -ConfigDir (Join-Path $clientDir "config")
           }
 
           # 8. Write final classpath file (libraries + client jar)
@@ -1397,6 +1467,30 @@ jobs:
                   }
               }
               ACTIVE_PID.store(0, Ordering::SeqCst);
+
+              // Background watcher: detect post-loading-screen crashes and notify the UI immediately
+              let app_watch = app.clone();
+              let watch_log_path = log_path.clone();
+              let watch_version = version.to_string();
+              thread::spawn(move || {
+                  if let Ok(status) = game_child.wait() {
+                      if LAUNCH_CANCELLED.load(Ordering::SeqCst) {
+                          return;
+                      }
+                      if !status.success() {
+                          let tail = tail_file(&watch_log_path, 25);
+                          let _ = app_watch.emit(
+                              "game-crashed",
+                              json!({
+                                  "version": watch_version,
+                                  "exitCode": status.code(),
+                                  "tail": tail,
+                                  "logPath": watch_log_path.to_string_lossy().to_string()
+                              }),
+                          );
+                      }
+                  }
+              });
 
               emit_progress(app, "done", 100, "Minecraft đã khởi chạy thành công!");
               Ok(format!(

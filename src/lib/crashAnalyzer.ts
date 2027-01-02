@@ -409,6 +409,25 @@ export function analyzeCrashLog(rawLog: string): CrashDiagnosis[] {
     });
   }
 
+  // 19b. ImmediatelyFast / Remove Reloading Screen (RRLS) black loading screen crash on Intel HD GPUs
+  if (/immediatelyfast|\brrls\b|remove-reloading-screen|reloadingscreen/i.test(text)) {
+    const culprits: string[] = [];
+    if (/immediatelyfast/i.test(text)) culprits.push('immediatelyfast');
+    if (/\brrls\b|remove-reloading-screen|reloadingscreen/i.test(text)) culprits.push('rrls');
+    push({
+      id: 'loading-screen-crash',
+      severity: 'warning',
+      title: `Nguy cơ văng ngay khi xong màn hình chờ (${culprits.join(', ')})`,
+      explanation:
+        'Trên GPU tích hợp Intel HD đời cũ (như HD 4000) hoặc máy 2GB RAM, ImmediatelyFast / RRLS rất dễ gây màn hình chờ đen rồi văng game ngay khi chuyển sang màn hình chính (TitleScreen).',
+      suggestion:
+        'Gỡ ImmediatelyFast / RRLS để game nạp giao diện gốc ổn định cùng Sodium và Lithium.',
+      actionType: 'remove_mods',
+      actionLabel: `Gỡ ${culprits.join(' & ')}`,
+      modKeywords: culprits,
+    });
+  }
+
   // 20. Log appears truncated right during early Fabric/Mixin startup
   const tailLines = text.split(/\r?\n/).filter((l) => l.trim().length > 0);
   const lastLine = tailLines[tailLines.length - 1] || '';

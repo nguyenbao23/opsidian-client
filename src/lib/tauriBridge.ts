@@ -453,3 +453,26 @@ export async function deleteModJarsViaTauri(
   if (!isTauriRuntime()) return null;
   return tauriInvoke<DeleteModJarsResult>('delete_mod_jars', { keywords, gameDir });
 }
+
+export interface GameCrashedEvent {
+  version?: string;
+  exitCode?: number | null;
+  tail?: string;
+  logPath?: string;
+}
+
+export async function subscribeGameCrashed(
+  onCrash: (data: GameCrashedEvent) => void
+): Promise<() => void> {
+  if (typeof window === 'undefined') return () => undefined;
+  const win = window as TauriWindow;
+  const listen = win.__TAURI__?.event?.listen;
+  if (typeof listen !== 'function') return () => undefined;
+  try {
+    return await listen<GameCrashedEvent>('game-crashed', (evt) => {
+      if (evt?.payload) onCrash(evt.payload);
+    });
+  } catch {
+    return () => undefined;
+  }
+}
