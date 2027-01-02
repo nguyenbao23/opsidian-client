@@ -270,6 +270,24 @@ export const JVM_PRESETS: Record<
   JvmPreset,
   { label: string; description: string; args: string[] }
 > = {
+  low_ram_2gb: {
+    label: 'Siêu nhẹ 2GB RAM',
+    description: 'Tối ưu riêng cho máy RAM 2GB (-Xms512M -Xmx2048M): heap region 4M, gộp chuỗi tiết kiệm bộ nhớ, tắt AlwaysPreTouch.',
+    args: [
+      '-XX:+UseG1GC',
+      '-XX:+UnlockExperimentalVMOptions',
+      '-XX:+DisableExplicitGC',
+      '-XX:MaxGCPauseMillis=100',
+      '-XX:G1HeapRegionSize=4M',
+      '-XX:G1ReservePercent=15',
+      '-XX:InitiatingHeapOccupancyPercent=20',
+      '-XX:+UseStringDeduplication',
+      '-XX:+UseCompressedOops',
+      '-XX:+PerfDisableSharedMem',
+      '-Ddfu.lazy=true',
+      '-Dio.netty.allocator.maxOrder=9',
+    ],
+  },
   opsidian_ultra: {
     label: 'Opsidian Ultra FPS',
     description: 'Bộ cờ JVM chuyên sâu kết hợp G1GC độ trễ thấp và nạp sẵn bộ nhớ cho khung hình ổn định.',
@@ -1065,27 +1083,48 @@ export function formatBytes(bytes: number): string {
 export function getResolvedJvmArgs(
   settings: JavaSettings,
   fps?: FpsConfig,
-  accountType?: PlayerAccount['type']
+  accountType?: PlayerAccount['type'],
+  ramMbOverride?: number
 ): string[] {
+  const effectiveRamMb = ramMbOverride ?? settings.ramMb ?? 4096;
+  const isLowRam = effectiveRamMb <= 2560;
   const args = new Set<string>();
   const baseArgs =
     settings.jvmPreset === 'custom'
       ? []
       : JVM_PRESETS[settings.jvmPreset].args;
 
-  for (const flag of baseArgs) args.add(flag);
+  for (const flag of baseArgs) {
+    if (isLowRam && (flag === '-XX:+AlwaysPreTouch' || flag === '-XX:G1HeapRegionSize=8M')) {
+      continue;
+    }
+    args.add(flag);
+  }
+
+  if (isLowRam) {
+    args.add('-XX:G1HeapRegionSize=4M');
+    args.add('-XX:+UseStringDeduplication');
+    args.add('-XX:+UseCompressedOops');
+    args.add('-Ddfu.lazy=true');
+    args.add('-Dio.netty.allocator.maxOrder=9');
+  }
+
+  const hasGcFlag = (set: Set<string>) =>
+    Array.from(set).some((f) =>
+      ['-XX:+UseG1GC', '-XX:+UseZGC', '-XX:+UseShenandoahGC', '-XX:+UseParallelGC'].includes(f)
+    );
 
   if (fps) {
     if (fps.useStringDeduplication) args.add('-XX:+UseStringDeduplication');
-    if (fps.useAlwaysPreTouch) args.add('-XX:+AlwaysPreTouch');
-    if (fps.useNuma) args.add('-XX:+UseNUMA');
+    if (fps.useAlwaysPreTouch && !isLowRam) args.add('-XX:+AlwaysPreTouch');
+    if (fps.useNuma && !isLowRam) args.add('-XX:+UseNUMA');
     if (fps.useTieredCompilation) args.add('-XX:+TieredCompilation');
     if (fps.useFastMath) args.add('-Djava.awt.headless=false');
     if (fps.enableJemallocHint) args.add('-Dorg.lwjgl.util.NoChecks=true');
     if (fps.disableTelemetry) args.add('-Dminecraft.telemetry.disabled=true');
     if (fps.useCompressedClassPointers) args.add('-XX:+UseCompressedClassPointers');
     if (fps.useExplicitGcDisabled) args.add('-XX:+DisableExplicitGC');
-    if (fps.useLargePages) args.add('-XX:+UseLargePages');
+    if (fps.useLargePages && !isLowRam) args.add('-XX:+UseLargePages');
     if (fps.useExperimentalVm) args.add('-XX:+UnlockExperimentalVMOptions');
     if (fps.optimizeChunkThreads) args.add('-XX:+ParallelRefProcEnabled');
     if (fps.fastBoot) args.add('-XX:AutoBoxCacheMax=20000');
@@ -1097,8 +1136,9 @@ export function getResolvedJvmArgs(
     if (fps.throttleOffscreenHud) args.add('-Dopsidian.hud.throttle=true');
     if (fps.lazyDfuInit) args.add('-Ddfu.lazy=true');
     if (fps.compactNetworkPackets) args.add('-Dio.netty.allocator.maxOrder=9');
-    if (fps.useParallelGcFallback) args.add('-XX:+UseParallelGC');
-    if (fps.preloadShaderCache) args.add('-Dopsidian.shader.preload=true');
+    // Only add ParallelGC if no other GC flag is already selected (multiple GCs crash Java)
+    if (fps.useParallelGcFallback && !hasGcFlag(args)) args.add('-XX:+UseParallelGC');
+    if (fps.preloadShaderCache && !isLowRam) args.add('-Dopsidian.shader.preload=true');
     if (fps.useElyAuthlib || accountType === 'elyby') {
       args.add('-javaagent:authlib-injector.jar=ely.by');
     }
@@ -1131,8 +1171,8 @@ export function getRequiredJavaVersion(
   const match = v.match(/^1\.(\d+)/);
   if (!match) return hasC2me ? 25 : 21;
   const minor = Number(match[1]);
-  if (minor >= 21) return 25;
   if (hasC2me) return 25;
+  if (minor >= 21) return 21;
   if (minor === 20) {
     const patchMatch = v.match(/^1\.20\.(\d+)/);
     if (patchMatch && Number(patchMatch[1]) >= 5) return 21;

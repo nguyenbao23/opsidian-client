@@ -523,7 +523,16 @@ export default function App() {
       };
 
       const requiredJavaVersion = getRequiredJavaVersion(target.mcVersion, launchMods);
-      const resolvedJvmArgs = getResolvedJvmArgs(javaSettings, fpsConfig, activeAccount.type);
+      const isLowRam = targetForLaunch.ramMb <= 2560;
+      const effectiveMinRamMb = isLowRam
+        ? Math.min(javaSettings.minRamMb || 512, 512)
+        : javaSettings.minRamMb;
+      const resolvedJvmArgs = getResolvedJvmArgs(
+        javaSettings,
+        fpsConfig,
+        activeAccount.type,
+        targetForLaunch.ramMb
+      );
       const payload = buildTauriLaunchPayload(
         targetForLaunch,
         activeAccount,
@@ -532,12 +541,15 @@ export default function App() {
         modules,
         javaSettings.gameDir || '.opsidian-client',
         quickPlayServer,
-        javaSettings.minRamMb,
+        effectiveMinRamMb,
         {
           autoInstallJava: true,
           requiredJavaVersion,
           autoCleanMods: autoCleanEnabled,
           inGameNotifications: inGameNotifyEnabled,
+          width: javaSettings.resolutionWidth,
+          height: javaSettings.resolutionHeight,
+          fullscreen: javaSettings.fullscreen,
         }
       );
 
@@ -597,8 +609,10 @@ export default function App() {
       }
     } catch (err) {
       const message =
-        err instanceof Error
-          ? err.message
+        typeof err === 'string' && err.trim()
+          ? err.trim()
+          : err instanceof Error && err.message.trim()
+          ? err.message.trim()
           : 'Backend Rust (launch_minecraft) chưa phản hồi hoặc gặp lỗi khi khởi chạy Java.';
       setLaunchState({
         active: false,
@@ -702,7 +716,7 @@ export default function App() {
     setJavaSettings((prev) => ({
       ...prev,
       ramMb: safeMax,
-      minRamMb: Math.min(prev.minRamMb, safeMax),
+      minRamMb: safeMax <= 2560 ? Math.min(prev.minRamMb, 512) : Math.min(prev.minRamMb, safeMax),
     }));
   };
 

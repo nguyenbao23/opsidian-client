@@ -106,13 +106,31 @@ export function analyzeInstanceHealth(
     });
   }
 
-  // 6. Low RAM warning for modded builds
-  if (enabledMods.length >= 12 && instance.ramMb < 4096) {
+  // 6. RAM health check (2 GB RAM mode supported cleanly)
+  if (instance.ramMb < 1536) {
     issues.push({
       id: 'low-ram',
       severity: 'warning',
-      title: `RAM ${instance.ramMb} MB hơi thấp cho ${enabledMods.length} mod`,
-      description: 'Khuyến nghị tăng tối thiểu lên 4096 MB (4 GB) để tránh khựng hình do GC chạy liên tục.',
+      title: `RAM ${instance.ramMb} MB quá thấp để chạy ổn định`,
+      description: 'Khuyến nghị đặt tối thiểu 2048 MB (2 GB) kết hợp chế độ Siêu nhẹ 2GB RAM để tránh lỗi tràn bộ nhớ (OutOfMemory).',
+    });
+  } else if (instance.ramMb <= 2560 && enabledMods.length >= 12) {
+    const missingModernFix = !hasSlugOrTitle('modernfix', 'modernfix');
+    issues.push({
+      id: 'low-ram-optimized',
+      severity: 'info',
+      title: `Chế độ 2GB RAM đang bật (${instance.ramMb} MB · ${enabledMods.length} mod)`,
+      description: missingModernFix
+        ? 'Opsidian tự áp dụng cờ JVM 4M region, giảm render distance và bỏ qua mod nặng RAM (C2ME/VMP). Cài thêm ModernFix sẽ giúp 2GB RAM mượt hơn nữa.'
+        : 'Opsidian tự áp dụng cờ JVM siêu nhẹ (-Xms512M, region 4M, gộp chuỗi), tối ưu options.txt và bỏ qua mod nặng RAM (C2ME/VMP) để chạy mượt trên 2GB.',
+      ...(missingModernFix
+        ? {
+            actionType: 'install_mod' as const,
+            actionLabel: 'Cài ModernFix',
+            modSlug: 'modernfix',
+            modTitle: 'ModernFix',
+          }
+        : {}),
     });
   }
 

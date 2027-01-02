@@ -51,6 +51,7 @@ interface JavaSettingsViewProps {
 }
 
 const PRESET_ORDER: JvmPreset[] = [
+  'low_ram_2gb',
   'opsidian_ultra',
   'aikar',
   'zgc',
@@ -215,11 +216,12 @@ export function JavaSettingsView({
   };
 
   const suggestedJava = getSuggestedJavaTarget(activeInstance.mcVersion);
-  const resolvedFlags = getResolvedJvmArgs(settings, fpsConfig, activeAccount.type);
-  const previewCommand = `${settings.javaPath || 'java'} -Xms${Math.min(
-    settings.minRamMb,
-    activeInstance.ramMb
-  )}M -Xmx${activeInstance.ramMb}M ${resolvedFlags.join(' ')} -jar OpsidianClient.jar --version ${
+  const resolvedFlags = getResolvedJvmArgs(settings, fpsConfig, activeAccount.type, activeInstance.ramMb);
+  const previewMinRam =
+    activeInstance.ramMb <= 2560
+      ? Math.min(settings.minRamMb, 512)
+      : Math.min(settings.minRamMb, activeInstance.ramMb);
+  const previewCommand = `${settings.javaPath || 'java'} -Xms${previewMinRam}M -Xmx${activeInstance.ramMb}M ${resolvedFlags.join(' ')} -jar OpsidianClient.jar --version ${
     activeInstance.mcVersion
   } --username ${activeAccount.username} --width ${settings.resolutionWidth} --height ${
     settings.resolutionHeight
@@ -628,6 +630,26 @@ export function JavaSettingsView({
                 <button
                   type="button"
                   onClick={() => {
+                    onUpdateInstanceRam(activeInstance.id, 2048);
+                    onChange({
+                      ...settings,
+                      ramMb: 2048,
+                      minRamMb: 512,
+                      jvmPreset: 'low_ram_2gb',
+                    });
+                    setJavaErr('');
+                    setJavaMsg(
+                      'Đã bật chế độ Siêu nhẹ 2GB RAM (-Xms512M -Xmx2048M, region 4M, gộp chuỗi tiết kiệm RAM).'
+                    );
+                  }}
+                  className="inline-flex items-center gap-1 rounded-md border border-cyan-500/40 bg-cyan-500/10 px-2 py-0.5 text-[11px] font-medium text-cyan-300 hover:bg-cyan-500/20 transition-colors whitespace-nowrap"
+                >
+                  <Sparkles className="h-3 w-3" />
+                  <span>Tối ưu 2GB RAM</span>
+                </button>
+                <button
+                  type="button"
+                  onClick={() => {
                     const enabledMods = activeInstance.mods.filter((m) => m.enabled);
                     const hasShader = enabledMods.some((m) => {
                       const hay = `${m.slug} ${m.title} ${m.fileName}`.toLowerCase();
@@ -729,9 +751,14 @@ export function JavaSettingsView({
               }}
               className="w-full emerald-slider"
             />
-            {activeInstance.ramMb < 2048 && (
+            {activeInstance.ramMb < 1536 && (
               <p className="text-[11px] text-amber-300">
-                Cảnh báo: RAM dưới 2 GB dễ bị lỗi hết bộ nhớ (OutOfMemory) khi mở game kèm mod.
+                Cảnh báo: RAM dưới 1.5 GB dễ bị lỗi hết bộ nhớ (OutOfMemory). Hãy chọn tối thiểu 2 GB và bật chế độ Siêu nhẹ 2GB RAM.
+              </p>
+            )}
+            {activeInstance.ramMb >= 1536 && activeInstance.ramMb <= 2560 && (
+              <p className="text-[11px] text-emerald-300">
+                Chế độ 2GB RAM đang bật: tự dùng -Xms512M, G1HeapRegionSize=4M, gộp chuỗi tiết kiệm RAM, giảm render distance và bỏ qua mod nặng (C2ME/VMP) để chạy mượt.
               </p>
             )}
             {activeInstance.ramMb > 12288 && (

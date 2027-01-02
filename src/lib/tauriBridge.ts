@@ -27,6 +27,10 @@ export interface TauriLaunchPayload {
   requiredJavaVersion?: number;
   autoCleanMods?: boolean;
   inGameNotifications?: boolean;
+  lowRamMode?: boolean;
+  width?: number;
+  height?: number;
+  fullscreen?: boolean;
 }
 
 export interface DetectedJavaEntry {
@@ -139,6 +143,9 @@ export function buildTauriLaunchPayload(
     requiredJavaVersion?: number;
     autoCleanMods?: boolean;
     inGameNotifications?: boolean;
+    width?: number;
+    height?: number;
+    fullscreen?: boolean;
   }
 ): TauriLaunchPayload {
   const targetLoader = instance.loader === 'vanilla' ? 'fabric' : instance.loader;
@@ -147,10 +154,12 @@ export function buildTauriLaunchPayload(
       ? '.opsidian-client'
       : gameDir.trim();
   const cleanQuickPlay = quickPlayServer?.trim() || undefined;
-  const clampedMaxMb = Math.max(1024, Math.min(32768, Math.round(instance.ramMb || 4096)));
+  const clampedMaxMb = Math.max(1024, Math.min(32768, Math.round(instance.ramMb || 2048)));
+  const isLowRam = clampedMaxMb <= 2560;
+  const defaultMin = isLowRam ? 512 : Math.min(2048, Math.floor(clampedMaxMb / 2));
   const clampedMinMb = Math.max(
     512,
-    Math.min(clampedMaxMb, Math.round(minRamMb || Math.min(2048, clampedMaxMb / 2)))
+    Math.min(clampedMaxMb, Math.round(isLowRam ? Math.min(minRamMb || defaultMin, 1024) : (minRamMb || defaultMin)))
   );
   return {
     version: instance.mcVersion,
@@ -181,13 +190,32 @@ export function buildTauriLaunchPayload(
     requiredJavaVersion: options?.requiredJavaVersion,
     autoCleanMods: options?.autoCleanMods ?? true,
     inGameNotifications: options?.inGameNotifications ?? true,
+    lowRamMode: isLowRam,
+    width: options?.width,
+    height: options?.height,
+    fullscreen: options?.fullscreen,
   };
 }
 
 export async function launchMinecraftViaTauri(
   payload: TauriLaunchPayload
 ): Promise<unknown> {
-  return tauriInvoke('launch_minecraft', payload as unknown as Record<string, unknown>);
+  try {
+    // Matches Rust backend signature: fn launch_minecraft(payload: Value)
+    return await tauriInvoke('launch_minecraft', { payload });
+  } catch (err) {
+    const errText =
+      typeof err === 'string'
+        ? err
+        : err instanceof Error
+        ? err.message
+        : '';
+    // Compatibility fallback if running against an older EXE expecting flat top-level args
+    if (/missing required key|invalid args/i.test(errText) && !/payload/i.test(errText)) {
+      return await tauriInvoke('launch_minecraft', payload as unknown as Record<string, unknown>);
+    }
+    throw err;
+  }
 }
 
 export async function openClientDir(dir = '.opsidian-client'): Promise<void> {
@@ -294,16 +322,29 @@ export async function detectJavaInstallations(): Promise<DetectedJavaEntry[]> {
 }
 
 export async function installJavaRuntimeViaTauri(
-  majorVersion = 25
+  majorVersion = 21
 ): Promise<DetectedJavaEntry> {
-  const rec = await tauriInvoke<Record<string, unknown>>('install_java_runtime', {
-    majorVersion,
-  });
-  const path = typeof rec?.path === 'string' ? rec.path : '';
+  let raw: unknown;
+  try {
+    raw = await tauriInvoke<unknown>('install_java_runtime', { majorVersion });
+  } catch {
+    // Fallback for Rust backends registering install_java_25
+    raw = await tauriInvoke<unknown>('install_java_25', { majorVersion });
+  }
+  if (typeof raw === 'string') {
+    return {
+      path: raw,
+      version: String(majorVersion),
+      vendor: 'Opsidian Runtime (Temurin)',
+      isInternal: true,
+    };
+  }
+  const rec = (raw || {}) as Record<string, unknown>;
+  const path = typeof rec.path === 'string' ? rec.path : '';
   return {
     path,
-    version: String(rec?.version || majorVersion),
-    vendor: typeof rec?.vendor === 'string' ? rec.vendor : 'Opsidian Runtime (Temurin)',
+    version: String(rec.version || majorVersion),
+    vendor: typeof rec.vendor === 'string' ? rec.vendor : 'Opsidian Runtime (Temurin)',
     isInternal: true,
   };
 }

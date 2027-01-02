@@ -45,10 +45,25 @@ jobs:
               -replace '"bun build"', '"bun run build"' | Set-Content src-tauri/tauri.conf.json
           }
 
+          # Ensure withGlobalTauri is enabled so window.__TAURI__ event listeners work reliably
+          $confPath = "src-tauri/tauri.conf.json"
+          $conf = Get-Content $confPath -Raw | ConvertFrom-Json
+          if (-Not $conf.app) { $conf | Add-Member -NotePropertyName app -NotePropertyValue ([pscustomobject]@{}) }
+          $conf.app | Add-Member -NotePropertyName withGlobalTauri -NotePropertyValue $true -Force
+          $conf | ConvertTo-Json -Depth 12 | Set-Content $confPath -Encoding UTF8
+
           cargo add serde_json --manifest-path src-tauri/Cargo.toml
 
-          $iconSource = "public/app-icon.png"
-          if (-Not (Test-Path $iconSource)) {
+          # Use the real Opsidian Client icon asset
+          $iconCandidates = @(
+            "public/assets/opsidian-app-icon-1024.png",
+            "public/assets/aistudio/app_icon_a7f538ce.png",
+            "public/pwa-512x512.png",
+            "public/app-icon.png"
+          )
+          $iconSource = $iconCandidates | Where-Object { Test-Path $_ } | Select-Object -First 1
+          if (-Not $iconSource) {
+            $iconSource = "public/app-icon.png"
             Add-Type -AssemblyName System.Drawing
             $bmp = New-Object System.Drawing.Bitmap(512, 512)
             $g = [System.Drawing.Graphics]::FromImage($bmp)
@@ -74,65 +89,693 @@ jobs:
             $bmp.Save($iconSource, [System.Drawing.Imaging.ImageFormat]::Png)
             $bmp.Dispose()
           }
+          Write-Host "Using icon: $iconSource"
           bunx tauri icon $iconSource
 
+          $bootstrapPs1 = @'
+          param(
+            [Parameter(Mandatory = $true)]
+            [string]$ConfigPath
+          )
+
+          $ErrorActionPreference = 'Stop'
+          [Net.ServicePointManager]::SecurityProtocol = [Net.SecurityProtocolType]::Tls12
+          $ProgressPreference = 'SilentlyContinue'
+          Add-Type -AssemblyName System.IO.Compression.FileSystem
+
+          function Emit-Progress {
+            param([string]$Stage, [int]$Pct, [string]$Msg)
+            Write-Output ("PROGRESS|{0}|{1}|{2}" -f $Stage, $Pct, $Msg)
+          }
+
+          function Write-Utf8NoBom {
+            param([string]$Path, [string]$Content)
+            $dir = Split-Path -Parent $Path
+            if ($dir -and -Not (Test-Path $dir)) { New-Item -ItemType Directory -Force -Path $dir | Out-Null }
+            $enc = New-Object System.Text.UTF8Encoding($false)
+            [System.IO.File]::WriteAllText($Path, $Content, $enc)
+          }
+
+          function Download-File {
+            param([string]$Url, [string]$OutPath, [long]$MinSize = 1)
+            if ((Test-Path $OutPath) -and ((Get-Item $OutPath).Length -ge $MinSize)) {
+              return $true
+            }
+            $dir = Split-Path -Parent $OutPath
+            if ($dir -and -Not (Test-Path $dir)) { New-Item -ItemType Directory -Force -Path $dir | Out-Null }
+            $tmp = "$OutPath.part"
+            try {
+              if (Get-Command curl.exe -ErrorAction SilentlyContinue) {
+                & curl.exe -fsSL --retry 2 --connect-timeout 15 --max-time 180 -o $tmp $Url 2>$null
+                if ($LASTEXITCODE -eq 0 -and (Test-Path $tmp) -and ((Get-Item $tmp).Length -ge $MinSize)) {
+                  Move-Item -Force $tmp $OutPath
+                  return $true
+                }
+              }
+            } catch {}
+            try {
+              $wc = New-Object System.Net.WebClient
+              $wc.Headers.Add("User-Agent", "OpsidianClient/1.1.0")
+              $wc.DownloadFile($Url, $tmp)
+              if ((Test-Path $tmp) -and ((Get-Item $tmp).Length -ge $MinSize)) {
+                Move-Item -Force $tmp $OutPath
+                return $true
+              }
+            } catch {}
+            if (Test-Path $tmp) { Remove-Item -Force $tmp -ErrorAction SilentlyContinue }
+            return $false
+          }
+
+          function Get-JsonText {
+            param([string]$Url)
+            $tmp = [System.IO.Path]::GetTempFileName()
+            try {
+              if (Download-File -Url $Url -OutPath $tmp -MinSize 2) {
+                return [System.IO.File]::ReadAllText($tmp, [System.Text.Encoding]::UTF8)
+              }
+            } finally {
+              if (Test-Path $tmp) { Remove-Item -Force $tmp -ErrorAction SilentlyContinue }
+            }
+            throw "Không thể tải dữ liệu từ: $Url"
+          }
+
+          function Test-RulesAllowWindows {
+            param($Rules)
+            if ($null -eq $Rules -or $Rules.Count -eq 0) { return $true }
+            $allowed = $false
+            foreach ($rule in $Rules) {
+              $matches = $true
+              if ($rule.os) {
+                if ($rule.os.name -and $rule.os.name -ne 'windows') { $matches = $false }
+                if ($rule.os.arch -and $rule.os.arch -notin @('x64', 'x86_64', 'amd64')) { $matches = $false }
+              }
+              if ($matches) {
+                $allowed = ($rule.action -eq 'allow')
+              }
+            }
+            return $allowed
+          }
+
+          function Get-MavenRelativePath {
+            param([string]$Coord)
+            $parts = $Coord.Split(':')
+            $group = $parts[0].Replace('.', '/')
+            $artifact = $parts[1]
+            $ver = $parts[2]
+            $classifier = if ($parts.Length -ge 4) { "-" + $parts[3] } else { "" }
+            return "$group/$artifact/$ver/$artifact-$ver$classifier.jar"
+          }
+
+          function Get-LibKey {
+            param([string]$Coord)
+            $parts = $Coord.Split(':')
+            if ($parts.Length -ge 4) {
+              return "$($parts[0]):$($parts[1]):$($parts[3])"
+            }
+            return "$($parts[0]):$($parts[1])"
+          }
+
+          function Extract-NativeJar {
+            param([string]$JarPath, [string]$DestDir)
+            if (-Not (Test-Path $JarPath)) { return }
+            if (-Not (Test-Path $DestDir)) { New-Item -ItemType Directory -Force -Path $DestDir | Out-Null }
+            $zip = [System.IO.Compression.ZipFile]::OpenRead($JarPath)
+            try {
+              foreach ($entry in $zip.Entries) {
+                if ($entry.FullName.StartsWith("META-INF/")) { continue }
+                if ([string]::IsNullOrEmpty($entry.Name)) { continue }
+                if ($entry.Name -match '\.(dll|so|dylib)$') {
+                  $target = Join-Path $DestDir $entry.FullName
+                  $tDir = Split-Path -Parent $target
+                  if ($tDir -and -Not (Test-Path $tDir)) { New-Item -ItemType Directory -Force -Path $tDir | Out-Null }
+                  [System.IO.Compression.ZipFileExtensions]::ExtractToFile($entry, $target, $true)
+                }
+              }
+            } finally {
+              $zip.Dispose()
+            }
+          }
+
+          function Apply-LowRamOptions {
+            param([string]$OptionsPath)
+            $desired = [ordered]@{
+              'renderDistance' = '6'
+              'simulationDistance' = '5'
+              'graphicsMode' = '0'
+              'clouds' = '"false"'
+              'particles' = '2'
+              'entityDistanceScaling' = '0.75'
+              'mipmapLevels' = '0'
+              'biomeBlendRadius' = '0'
+              'enableVsync' = 'false'
+              'ao' = 'false'
+              'entityShadows' = 'false'
+              'maxFps' = '120'
+            }
+            $lines = @()
+            $seen = @{}
+            if (Test-Path $OptionsPath) {
+              $existing = Get-Content -Path $OptionsPath -Encoding UTF8 -ErrorAction SilentlyContinue
+              foreach ($line in $existing) {
+                if ($line -match '^([^:]+):(.*)$') {
+                  $k = $Matches[1]
+                  if ($desired.Contains($k)) {
+                    $lines += ("{0}:{1}" -f $k, $desired[$k])
+                    $seen[$k] = $true
+                  } else {
+                    $lines += $line
+                  }
+                } else {
+                  $lines += $line
+                }
+              }
+            }
+            foreach ($k in $desired.Keys) {
+              if (-Not $seen.ContainsKey($k)) {
+                $lines += ("{0}:{1}" -f $k, $desired[$k])
+              }
+            }
+            Write-Utf8NoBom -Path $OptionsPath -Content ($lines -join "`n")
+          }
+
+          $cfgRaw = [System.IO.File]::ReadAllText($ConfigPath, [System.Text.Encoding]::UTF8)
+          $cfg = $cfgRaw | ConvertFrom-Json
+
+          $clientDir = $cfg.clientDir
+          $version = [string]$cfg.version
+          $loader = ([string]$cfg.loader).ToLowerInvariant()
+          $ramMb = [int]$cfg.ramMb
+          $lowRamMode = ($ramMb -le 2560)
+          $autoClean = [bool]$cfg.autoCleanMods
+
+          $versionsDir = Join-Path $clientDir "versions"
+          $versionDir = Join-Path $versionsDir $version
+          $versionJsonPath = Join-Path $versionDir "$version.json"
+          $versionJarPath = Join-Path $versionDir "$version.jar"
+          $nativesDir = Join-Path $versionDir "natives"
+          $libsDir = Join-Path $clientDir "libraries"
+          $assetsDir = Join-Path $clientDir "assets"
+          $indexesDir = Join-Path $assetsDir "indexes"
+          $objectsDir = Join-Path $assetsDir "objects"
+          $modsDir = Join-Path $clientDir "mods"
+
+          foreach ($d in @($versionDir, $nativesDir, $libsDir, $indexesDir, $objectsDir, $modsDir)) {
+            if (-Not (Test-Path $d)) { New-Item -ItemType Directory -Force -Path $d | Out-Null }
+          }
+
+          # 1. Mojang Version Manifest & Version JSON
+          Emit-Progress "manifest" 12 "Đang tải version manifest Minecraft $version..."
+          if (-Not (Test-Path $versionJsonPath) -or ((Get-Item $versionJsonPath).Length -lt 100)) {
+            $manifestUrl = "https://launchermeta.mojang.com/mc/game/version_manifest_v2.json"
+            $manifest = (Get-JsonText -Url $manifestUrl) | ConvertFrom-Json
+            $entry = $manifest.versions | Where-Object { $_.id -eq $version } | Select-Object -First 1
+            if (-Not $entry) {
+              throw "Không tìm thấy phiên bản Minecraft '$version' trên máy chủ Mojang."
+            }
+            $verJsonText = Get-JsonText -Url $entry.url
+            Write-Utf8NoBom -Path $versionJsonPath -Content $verJsonText
+          }
+          $verJson = ([System.IO.File]::ReadAllText($versionJsonPath, [System.Text.Encoding]::UTF8)) | ConvertFrom-Json
+
+          # 2. Client JAR
+          Emit-Progress "manifest" 24 "Đang tải Minecraft $version client.jar..."
+          $clientUrl = $verJson.downloads.client.url
+          if (-Not (Download-File -Url $clientUrl -OutPath $versionJarPath -MinSize 100000)) {
+            throw "Không thể tải tệp client.jar cho Minecraft $version. Kiểm tra kết nối mạng."
+          }
+
+          # 3. Classpath map (keyed by group:artifact to avoid duplicate/conflicting JARs)
+          $cpMap = [ordered]@{}
+          $libList = $verJson.libraries
+          $totalLibs = [Math]::Max(1, $libList.Count)
+          $libIdx = 0
+          Emit-Progress "assets" 32 "Đang tải thư viện Windows cho Minecraft $version ($totalLibs mục)..."
+          foreach ($lib in $libList) {
+            $libIdx++
+            if (-Not (Test-RulesAllowWindows -Rules $lib.rules)) { continue }
+
+            if ($lib.downloads -and $lib.downloads.artifact) {
+              $art = $lib.downloads.artifact
+              $relPath = [string]$art.path
+              $destPath = Join-Path $libsDir ($relPath.Replace('/', '\'))
+              if (-Not (Download-File -Url $art.url -OutPath $destPath -MinSize 1)) {
+                throw "Không thể tải thư viện: $($lib.name)"
+              }
+              $key = Get-LibKey -Coord ([string]$lib.name)
+              $cpMap[$key] = $destPath
+              # Modern Mojang JSONs store natives as separate artifact entries with "-natives-windows"
+              if ($relPath -match 'natives-windows') {
+                Extract-NativeJar -JarPath $destPath -DestDir $nativesDir
+              }
+            }
+
+            if ($lib.natives -and $lib.natives.windows) {
+              $natKey = ([string]$lib.natives.windows).Replace('${arch}', '64')
+              if ($lib.downloads -and $lib.downloads.classifiers -and $lib.downloads.classifiers.$natKey) {
+                $cls = $lib.downloads.classifiers.$natKey
+                $natDest = Join-Path $libsDir (([string]$cls.path).Replace('/', '\'))
+                if (Download-File -Url $cls.url -OutPath $natDest -MinSize 1) {
+                  Extract-NativeJar -JarPath $natDest -DestDir $nativesDir
+                }
+              }
+            }
+
+            if (($libIdx % 12) -eq 0) {
+              $p = 32 + [int](($libIdx / $totalLibs) * 18)
+              Emit-Progress "assets" $p "Đang tải thư viện ($libIdx/$totalLibs)..."
+            }
+          }
+
+          # 4. Asset Index & Objects
+          $assetIndexId = [string]$verJson.assetIndex.id
+          $assetIndexUrl = [string]$verJson.assetIndex.url
+          $assetIndexPath = Join-Path $indexesDir "$assetIndexId.json"
+          Emit-Progress "assets" 52 "Đang tải chỉ mục tài nguyên (Asset Index $assetIndexId)..."
+          if (-Not (Download-File -Url $assetIndexUrl -OutPath $assetIndexPath -MinSize 100)) {
+            throw "Không thể tải Asset Index $assetIndexId từ Mojang."
+          }
+
+          $assetIndexJson = ([System.IO.File]::ReadAllText($assetIndexPath, [System.Text.Encoding]::UTF8)) | ConvertFrom-Json
+          $missingAssets = New-Object System.Collections.Generic.List[object]
+          foreach ($prop in $assetIndexJson.objects.PSObject.Properties) {
+            $hash = [string]$prop.Value.hash
+            if ($hash.Length -lt 2) { continue }
+            $sub = $hash.Substring(0, 2)
+            $objPath = Join-Path (Join-Path $objectsDir $sub) $hash
+            if (-Not (Test-Path $objPath)) {
+              $missingAssets.Add([pscustomobject]@{
+                Url = "https://resources.download.minecraft.net/$sub/$hash"
+                Path = $objPath
+              })
+            }
+          }
+
+          if ($missingAssets.Count -gt 0) {
+            $toFetch = $missingAssets.Count
+            Emit-Progress "assets" 55 "Đang tải tài nguyên game ($toFetch tệp còn thiếu)..."
+            $throttle = if ($lowRamMode) { 6 } else { 10 }
+            $pool = [runspacefactory]::CreateRunspacePool(1, $throttle)
+            $pool.Open()
+            $jobs = New-Object System.Collections.Generic.List[object]
+            $scriptBlock = {
+              param($u, $p)
+              [Net.ServicePointManager]::SecurityProtocol = [Net.SecurityProtocolType]::Tls12
+              $d = Split-Path -Parent $p
+              if (-Not (Test-Path $d)) { New-Item -ItemType Directory -Force -Path $d | Out-Null }
+              $tmp = "$p.part"
+              try {
+                if (Get-Command curl.exe -ErrorAction SilentlyContinue) {
+                  & curl.exe -fsSL --retry 1 --connect-timeout 10 --max-time 30 -o $tmp $u 2>$null
+                  if ($LASTEXITCODE -eq 0 -and (Test-Path $tmp)) {
+                    Move-Item -Force $tmp $p
+                    return $true
+                  }
+                }
+                $wc = New-Object System.Net.WebClient
+                $wc.DownloadFile($u, $tmp)
+                if (Test-Path $tmp) {
+                  Move-Item -Force $tmp $p
+                  return $true
+                }
+              } catch {
+                if (Test-Path $tmp) { Remove-Item -Force $tmp -ErrorAction SilentlyContinue }
+              }
+              return $false
+            }
+            foreach ($item in $missingAssets) {
+              $ps = [powershell]::Create().AddScript($scriptBlock).AddArgument($item.Url).AddArgument($item.Path)
+              $ps.RunspacePool = $pool
+              $jobs.Add([pscustomobject]@{ PS = $ps; Handle = $ps.BeginInvoke() })
+            }
+            $doneCount = 0
+            foreach ($j in $jobs) {
+              try { [void]$j.PS.EndInvoke($j.Handle) } catch {}
+              $j.PS.Dispose()
+              $doneCount++
+              if (($doneCount % 80) -eq 0 -or $doneCount -eq $toFetch) {
+                $p = 55 + [int](($doneCount / $toFetch) * 14)
+                Emit-Progress "assets" $p "Đang tải tài nguyên game ($doneCount/$toFetch)..."
+              }
+            }
+            $pool.Close()
+            $pool.Dispose()
+          }
+
+          # 5. Loader Installation (Fabric / Quilt)
+          $mainClass = [string]$verJson.mainClass
+          $launchVersionId = $version
+          $loaderLabel = "Vanilla"
+
+          if ($loader -eq "fabric") {
+            $loaderLabel = "Fabric"
+            Emit-Progress "loader" 72 "Đang cài đặt Fabric Loader cho Minecraft $version..."
+            $fabricMetaUrl = "https://meta.fabricmc.net/v2/versions/loader/$version"
+            $fabricList = (Get-JsonText -Url $fabricMetaUrl) | ConvertFrom-Json
+            if (-Not $fabricList -or $fabricList.Count -eq 0) {
+              throw "Fabric chưa hỗ trợ phiên bản Minecraft $version."
+            }
+            $chosen = $fabricList | Where-Object { $_.loader.stable -eq $true } | Select-Object -First 1
+            if (-Not $chosen) { $chosen = $fabricList[0] }
+            $loaderVer = [string]$chosen.loader.version
+            $launchVersionId = "fabric-$version"
+            $fDir = Join-Path $versionsDir $launchVersionId
+            $fJsonPath = Join-Path $fDir "$launchVersionId.json"
+            if (-Not (Test-Path $fDir)) { New-Item -ItemType Directory -Force -Path $fDir | Out-Null }
+            $profileUrl = "https://meta.fabricmc.net/v2/versions/loader/$version/$loaderVer/profile/json"
+            $fJsonText = Get-JsonText -Url $profileUrl
+            Write-Utf8NoBom -Path $fJsonPath -Content $fJsonText
+            $fJson = $fJsonText | ConvertFrom-Json
+            $mainClass = [string]$fJson.mainClass
+
+            foreach ($flib in $fJson.libraries) {
+              $coord = [string]$flib.name
+              $baseUrl = if ($flib.url) { ([string]$flib.url).TrimEnd('/') } else { "https://maven.fabricmc.net" }
+              $rel = Get-MavenRelativePath -Coord $coord
+              $dest = Join-Path $libsDir ($rel.Replace('/', '\'))
+              $fullUrl = "$baseUrl/$rel"
+              if (-Not (Download-File -Url $fullUrl -OutPath $dest -MinSize 1)) {
+                # Fallback to Maven Central
+                $centralUrl = "https://repo1.maven.org/maven2/$rel"
+                if (-Not (Download-File -Url $centralUrl -OutPath $dest -MinSize 1)) {
+                  throw "Không thể tải thư viện Fabric: $coord"
+                }
+              }
+              $key = Get-LibKey -Coord $coord
+              $cpMap[$key] = $dest
+            }
+          } elseif ($loader -eq "quilt") {
+            $loaderLabel = "Quilt"
+            Emit-Progress "loader" 72 "Đang cài đặt Quilt Loader cho Minecraft $version..."
+            $quiltMetaUrl = "https://meta.quiltmc.org/v3/versions/loader/$version"
+            $quiltList = (Get-JsonText -Url $quiltMetaUrl) | ConvertFrom-Json
+            if (-Not $quiltList -or $quiltList.Count -eq 0) {
+              throw "Quilt chưa hỗ trợ phiên bản Minecraft $version."
+            }
+            $loaderVer = [string]$quiltList[0].loader.version
+            $launchVersionId = "quilt-$version"
+            $qDir = Join-Path $versionsDir $launchVersionId
+            $qJsonPath = Join-Path $qDir "$launchVersionId.json"
+            if (-Not (Test-Path $qDir)) { New-Item -ItemType Directory -Force -Path $qDir | Out-Null }
+            $profileUrl = "https://meta.quiltmc.org/v3/versions/loader/$version/$loaderVer/profile/json"
+            $qJsonText = Get-JsonText -Url $profileUrl
+            Write-Utf8NoBom -Path $qJsonPath -Content $qJsonText
+            $qJson = $qJsonText | ConvertFrom-Json
+            $mainClass = [string]$qJson.mainClass
+            foreach ($qlib in $qJson.libraries) {
+              $coord = [string]$qlib.name
+              $baseUrl = if ($qlib.url) { ([string]$qlib.url).TrimEnd('/') } else { "https://maven.quiltmc.org/repository/release" }
+              $rel = Get-MavenRelativePath -Coord $coord
+              $dest = Join-Path $libsDir ($rel.Replace('/', '\'))
+              if (-Not (Download-File -Url "$baseUrl/$rel" -OutPath $dest -MinSize 1)) {
+                $centralUrl = "https://repo1.maven.org/maven2/$rel"
+                if (-Not (Download-File -Url $centralUrl -OutPath $dest -MinSize 1)) {
+                  throw "Không thể tải thư viện Quilt: $coord"
+                }
+              }
+              $key = Get-LibKey -Coord $coord
+              $cpMap[$key] = $dest
+            }
+          }
+
+          # 6. Mods cleanup & download (skip RAM-heavy mods in 2GB RAM mode)
+          Emit-Progress "loader" 82 "Đang đồng bộ mod vào .opsidian-client/mods..."
+          $heavyKeywords = @('c2me', 'vmp', 'distanthorizons', 'distant-horizons', 'journeymap')
+          if ($autoClean -or $lowRamMode) {
+            Get-ChildItem -Path $modsDir -Filter "*.jar" -ErrorAction SilentlyContinue | ForEach-Object {
+              $fname = $_.Name.ToLowerInvariant()
+              $remove = $false
+              if ($autoClean -and ($fname.Contains("noisium") -or $fname.Contains("1.21.6"))) {
+                $remove = $true
+              }
+              if ($lowRamMode) {
+                foreach ($hk in $heavyKeywords) {
+                  if ($fname.Contains($hk)) { $remove = $true; break }
+                }
+              }
+              if ($remove) { Remove-Item -Force $_.FullName -ErrorAction SilentlyContinue }
+            }
+          }
+
+          $downloadedMods = 0
+          $skippedMods = @()
+          if ($cfg.mods -and $cfg.mods.Count -gt 0) {
+            foreach ($m in $cfg.mods) {
+              if (-Not $m.enabled) { continue }
+              $slug = ([string]$m.slug).ToLowerInvariant()
+              $fn = [string]$m.fileName
+              $fnLow = $fn.ToLowerInvariant()
+              $url = [string]$m.downloadUrl
+              if ([string]::IsNullOrWhiteSpace($fn) -or [string]::IsNullOrWhiteSpace($url)) { continue }
+
+              if ($lowRamMode) {
+                $isHeavy = $false
+                foreach ($hk in $heavyKeywords) {
+                  if ($slug.Contains($hk) -or $fnLow.Contains($hk)) { $isHeavy = $true; break }
+                }
+                if ($isHeavy) {
+                  $skippedMods += $fn
+                  continue
+                }
+              }
+              $destMod = Join-Path $modsDir $fn
+              if (Download-File -Url $url -OutPath $destMod -MinSize 100) {
+                $downloadedMods++
+              }
+            }
+          }
+
+          # 7. Tune options.txt automatically for 2GB RAM PCs
+          if ($lowRamMode) {
+            Apply-LowRamOptions -OptionsPath (Join-Path $clientDir "options.txt")
+          }
+
+          # 8. Write final classpath file (libraries + client jar)
+          $cpEntries = New-Object System.Collections.Generic.List[string]
+          foreach ($val in $cpMap.Values) { $cpEntries.Add($val) }
+          $cpEntries.Add($versionJarPath)
+          $cpFile = Join-Path $clientDir "opsidian-classpath.txt"
+          Write-Utf8NoBom -Path $cpFile -Content ($cpEntries -join ";")
+
+          $result = [ordered]@{
+            mainClass = $mainClass
+            assetIndex = $assetIndexId
+            classpathFile = $cpFile
+            nativesDir = $nativesDir
+            versionId = $launchVersionId
+            loaderLabel = $loaderLabel
+            downloadedMods = $downloadedMods
+            skippedMods = $skippedMods
+            lowRamMode = $lowRamMode
+          }
+          $resultFile = Join-Path $clientDir "opsidian-launch-result.json"
+          Write-Utf8NoBom -Path $resultFile -Content ($result | ConvertTo-Json -Depth 5)
+          Emit-Progress "java" 90 "Đã chuẩn bị xong Minecraft $version ($loaderLabel). Đang khởi động Java..."
+          '@
+          Set-Content -Path "src-tauri/opsidian-bootstrap.ps1" -Value $bootstrapPs1 -Encoding UTF8
+
           $rustCode = @'
-                    use std::fs;
+          use serde_json::{json, Value};
+          use std::fs::{self, OpenOptions};
+          use std::io::{BufRead, BufReader};
           use std::os::windows::process::CommandExt;
           use std::path::{Path, PathBuf};
-          use std::process::Command;
-          use serde_json::Value;
+          use std::process::{Command, Stdio};
+          use std::thread;
+          use std::time::Duration;
+          use tauri::Emitter;
 
           const CREATE_NO_WINDOW: u32 = 0x08000000;
+          const BOOTSTRAP_PS1: &str = include_str!("../opsidian-bootstrap.ps1");
 
-          fn get_client_dir() -> PathBuf {
+          fn get_client_dir(custom_dir: Option<&str>) -> PathBuf {
               let appdata = std::env::var("APPDATA").unwrap_or_else(|_| ".".to_string());
+              if let Some(raw) = custom_dir {
+                  let trimmed = raw.trim();
+                  if !trimmed.is_empty() && !trimmed.eq_ignore_ascii_case(".minecraft") {
+                      let p = PathBuf::from(trimmed);
+                      if p.is_absolute() {
+                          return p;
+                      }
+                      return PathBuf::from(appdata).join(trimmed);
+                  }
+              }
               PathBuf::from(appdata).join(".opsidian-client")
           }
 
-          fn find_javaw_in_dir(base: &PathBuf) -> Option<String> {
+          fn emit_progress(app: &tauri::AppHandle, stage: &str, progress: i32, message: &str) {
+              let _ = app.emit(
+                  "launch-progress",
+                  json!({
+                      "stage": stage,
+                      "progress": progress,
+                      "message": message
+                  }),
+              );
+          }
+
+          fn find_javaw_in_dir(base: &Path) -> Option<String> {
+              let direct_javaw = base.join("bin").join("javaw.exe");
+              if direct_javaw.exists() {
+                  return Some(direct_javaw.to_string_lossy().to_string());
+              }
+              let direct_java = base.join("bin").join("java.exe");
+              if direct_java.exists() {
+                  return Some(direct_java.to_string_lossy().to_string());
+              }
               if let Ok(entries) = fs::read_dir(base) {
                   for entry in entries.flatten() {
-                      let javaw = entry.path().join("bin").join("javaw.exe");
-                      if javaw.exists() {
-                          return Some(javaw.to_string_lossy().to_string());
-                      }
-                      let java = entry.path().join("bin").join("java.exe");
-                      if java.exists() {
-                          return Some(java.to_string_lossy().to_string());
+                      let path = entry.path();
+                      if path.is_dir() {
+                          let javaw = path.join("bin").join("javaw.exe");
+                          if javaw.exists() {
+                              return Some(javaw.to_string_lossy().to_string());
+                          }
+                          let java = path.join("bin").join("java.exe");
+                          if java.exists() {
+                              return Some(java.to_string_lossy().to_string());
+                          }
                       }
                   }
               }
               None
           }
 
-          fn collect_jars(dir: &Path, jars: &mut Vec<String>) {
-              if let Ok(entries) = fs::read_dir(dir) {
-                  for entry in entries.flatten() {
-                      let path = entry.path();
-                      if path.is_dir() {
-                          collect_jars(&path, jars);
-                      } else if let Some(ext) = path.extension() {
-                          if ext == "jar" {
-                              jars.push(path.to_string_lossy().to_string());
-                          }
-                      }
+          fn parse_java_major(path: &str) -> u32 {
+              let low = path.to_lowercase();
+              for ver in [25u32, 24, 23, 22, 21, 17, 16, 11, 8] {
+                  let s = ver.to_string();
+                  if low.contains(&format!("jdk-{}", s))
+                      || low.contains(&format!("jdk{}", s))
+                      || low.contains(&format!("jre-{}", s))
+                      || low.contains(&format!("jre{}", s))
+                      || low.contains(&format!("java-{}", s))
+                      || low.contains(&format!("java{}", s))
+                      || low.contains(&format!("temurin-{}", s))
+                  {
+                      return ver;
                   }
+              }
+              0
+          }
+
+          fn required_java_for_version(version: &str, mods: Option<&Vec<Value>>) -> u32 {
+              let has_c2me = mods
+                  .map(|list| {
+                      list.iter().any(|m| {
+                          let enabled = m.get("enabled").and_then(|v| v.as_bool()).unwrap_or(true);
+                          if !enabled {
+                              return false;
+                          }
+                          let slug = m.get("slug").and_then(|v| v.as_str()).unwrap_or("").to_lowercase();
+                          let fname = m.get("fileName").and_then(|v| v.as_str()).unwrap_or("").to_lowercase();
+                          slug.contains("c2me") || fname.contains("c2me")
+                      })
+                  })
+                  .unwrap_or(false);
+              let v = version.trim();
+              if v.starts_with("26.") || v == "26" || v.starts_with("25w") {
+                  return 25;
+              }
+              if has_c2me {
+                  return 25;
+              }
+              if let Some(rest) = v.strip_prefix("1.") {
+                  let minor_str = rest.split('.').next().unwrap_or("0");
+                  if let Ok(minor) = minor_str.parse::<u32>() {
+                      if minor >= 21 {
+                          return 21;
+                      }
+                      if minor == 20 {
+                          let patch_str = rest.split('.').nth(1).unwrap_or("0");
+                          if let Ok(patch) = patch_str.parse::<u32>() {
+                              if patch >= 5 {
+                                  return 21;
+                              }
+                          }
+                          return 17;
+                      }
+                      if minor >= 17 {
+                          return 17;
+                      }
+                      return 8;
+                  }
+              }
+              21
+          }
+
+          fn offline_uuid(username: &str) -> String {
+              let seed = format!("OfflinePlayer:{}", username);
+              let mut h1: u64 = 0xcbf29ce484222325;
+              let mut h2: u64 = 0x84222325cbf29ce4;
+              for (i, b) in seed.bytes().enumerate() {
+                  h1 ^= b as u64;
+                  h1 = h1.wrapping_mul(0x100000001b3);
+                  h2 ^= (b as u64).wrapping_add(i as u64);
+                  h2 = h2.wrapping_mul(0x100000001b3);
+              }
+              let mut bytes = [0u8; 16];
+              bytes[..8].copy_from_slice(&h1.to_be_bytes());
+              bytes[8..].copy_from_slice(&h2.to_be_bytes());
+              bytes[6] = (bytes[6] & 0x0f) | 0x30; // UUID v3
+              bytes[8] = (bytes[8] & 0x3f) | 0x80; // RFC 4122 variant
+              format!(
+                  "{:02x}{:02x}{:02x}{:02x}-{:02x}{:02x}-{:02x}{:02x}-{:02x}{:02x}-{:02x}{:02x}{:02x}{:02x}{:02x}{:02x}",
+                  bytes[0], bytes[1], bytes[2], bytes[3],
+                  bytes[4], bytes[5],
+                  bytes[6], bytes[7],
+                  bytes[8], bytes[9],
+                  bytes[10], bytes[11], bytes[12], bytes[13], bytes[14], bytes[15]
+              )
+          }
+
+          fn read_ram_mb(payload: &Value) -> u64 {
+              if let Some(mb) = payload.get("ramMb").and_then(|v| v.as_u64()) {
+                  return mb.clamp(1024, 32768);
+              }
+              if let Some(mb_f) = payload.get("ramMb").and_then(|v| v.as_f64()) {
+                  return (mb_f.round() as u64).clamp(1024, 32768);
+              }
+              if let Some(gb_f) = payload.get("ramGb").and_then(|v| v.as_f64()) {
+                  return ((gb_f * 1024.0).round() as u64).clamp(1024, 32768);
+              }
+              2048
+          }
+
+          fn read_min_ram_mb(payload: &Value, max_mb: u64) -> u64 {
+              let raw = payload
+                  .get("minRamMb")
+                  .and_then(|v| v.as_u64())
+                  .or_else(|| payload.get("minRamMb").and_then(|v| v.as_f64()).map(|f| f.round() as u64));
+              if max_mb <= 2560 {
+                  return raw.unwrap_or(512).clamp(512, max_mb.min(1024));
+              }
+              raw.unwrap_or((max_mb / 2).min(2048)).clamp(512, max_mb)
+          }
+
+          fn tail_file(path: &Path, max_lines: usize) -> String {
+              match fs::read_to_string(path) {
+                  Ok(content) => {
+                      let lines: Vec<&str> = content.lines().collect();
+                      let start = lines.len().saturating_sub(max_lines);
+                      lines[start..].join("\n")
+                  }
+                  Err(_) => String::new(),
               }
           }
 
           #[tauri::command]
           fn detect_java() -> Vec<String> {
               let mut javas = Vec::new();
-              let client_runtime = get_client_dir().join("runtime");
+              let client_runtime = get_client_dir(None).join("runtime");
 
               if let Ok(entries) = fs::read_dir(&client_runtime) {
-                  for entry in entries.flatten() {
-                      let direct_javaw = entry.path().join("bin").join("javaw.exe");
-                      if direct_javaw.exists() {
-                          javas.push(direct_javaw.to_string_lossy().to_string());
-                      } else if let Some(nested) = find_javaw_in_dir(&entry.path()) {
-                          javas.push(nested);
+                  let mut list: Vec<_> = entries.flatten().collect();
+                  list.sort_by(|a, b| b.file_name().cmp(&a.file_name()));
+                  for entry in list {
+                      if let Some(found) = find_javaw_in_dir(&entry.path()) {
+                          if !javas.contains(&found) {
+                              javas.push(found);
+                          }
                       }
                   }
               }
@@ -142,19 +785,17 @@ jobs:
                   r"C:\Program Files\Java",
                   r"C:\Program Files\Zulu",
                   r"C:\Program Files\Microsoft",
+                  r"C:\Program Files\BellSoft",
+                  r"C:\Program Files\Amazon Corretto",
               ];
               for root in roots {
                   if let Ok(entries) = fs::read_dir(root) {
                       let mut list: Vec<_> = entries.flatten().collect();
                       list.sort_by(|a, b| b.file_name().cmp(&a.file_name()));
                       for entry in list {
-                          let javaw_exe = entry.path().join("bin").join("javaw.exe");
-                          if javaw_exe.exists() {
-                              javas.push(javaw_exe.to_string_lossy().to_string());
-                          } else {
-                              let java_exe = entry.path().join("bin").join("java.exe");
-                              if java_exe.exists() {
-                                  javas.push(java_exe.to_string_lossy().to_string());
+                          if let Some(found) = find_javaw_in_dir(&entry.path()) {
+                              if !javas.contains(&found) {
+                                  javas.push(found);
                               }
                           }
                       }
@@ -167,89 +808,200 @@ jobs:
               javas
           }
 
-          #[tauri::command]
-          fn install_java_25() -> Result<String, String> {
-              let client_dir = get_client_dir();
-              let runtime_dir = client_dir.join("runtime").join("java-21");
+          fn install_java_internal(major_version: u32) -> Result<String, String> {
+              let target_major = match major_version {
+                  8 | 17 | 21 | 25 => major_version,
+                  v if v >= 22 => 25,
+                  v if v >= 18 => 21,
+                  v if v >= 12 => 17,
+                  _ => 21,
+              };
+              let client_dir = get_client_dir(None);
+              let runtime_dir = client_dir.join("runtime").join(format!("java-{}", target_major));
 
               if let Some(existing) = find_javaw_in_dir(&runtime_dir) {
                   return Ok(existing);
               }
-              let direct = runtime_dir.join("bin").join("javaw.exe");
-              if direct.exists() {
-                  return Ok(direct.to_string_lossy().to_string());
-              }
 
               let _ = fs::create_dir_all(&runtime_dir);
-              let zip_path = client_dir.join("runtime").join("temurin-21.zip");
-              let url = format!("{}{}", "https://api.adoptium.", "net/v3/binary/latest/21/ga/windows/x64/jdk/hotspot/normal/eclipse?project=jdk");
-
-              let ps_script = format!(
-                  "$ProgressPreference = 'SilentlyContinue'; Invoke-WebRequest -Uri '{}' -OutFile '{}'; Expand-Archive -Path '{}' -DestinationPath '{}' -Force; Remove-Item '{}' -Force",
-                  url,
-                  zip_path.to_string_lossy(),
-                  zip_path.to_string_lossy(),
-                  runtime_dir.to_string_lossy(),
-                  zip_path.to_string_lossy()
+              let zip_path = client_dir.join("runtime").join(format!("temurin-{}.zip", target_major));
+              let url = format!(
+                  "https://api.adoptium.net/v3/binary/latest/{}/ga/windows/x64/jdk/hotspot/normal/eclipse?project=jdk",
+                  target_major
               );
 
-              let status = Command::new("powershell")
-                  .args(["-NoProfile", "-WindowStyle", "Hidden", "-Command", &ps_script])
+              let ps_script = format!(
+                  "$ErrorActionPreference='Stop'; [Net.ServicePointManager]::SecurityProtocol=[Net.SecurityProtocolType]::Tls12; $ProgressPreference='SilentlyContinue'; \
+                   $u='{url}'; $z='{zip}'; $d='{dest}'; \
+                   if (Get-Command curl.exe -ErrorAction SilentlyContinue) {{ & curl.exe -fsSL --retry 2 -o $z $u }} else {{ Invoke-WebRequest -UseBasicParsing -Uri $u -OutFile $z }}; \
+                   if (-Not (Test-Path $z) -or (Get-Item $z).Length -lt 1000000) {{ throw 'Tệp tải về bị lỗi hoặc không đầy đủ' }}; \
+                   Expand-Archive -Path $z -DestinationPath $d -Force; \
+                   Remove-Item $z -Force -ErrorAction SilentlyContinue",
+                  url = url,
+                  zip = zip_path.to_string_lossy().replace('\'', "''"),
+                  dest = runtime_dir.to_string_lossy().replace('\'', "''")
+              );
+
+              let output = Command::new("powershell")
+                  .args(["-NoProfile", "-ExecutionPolicy", "Bypass", "-WindowStyle", "Hidden", "-Command", &ps_script])
                   .creation_flags(CREATE_NO_WINDOW)
-                  .status()
-                  .map_err(|e| format!("Lỗi chạy trình tải Java: {}", e))?;
+                  .output()
+                  .map_err(|e| format!("Lỗi chạy trình tải Java {}: {}", target_major, e))?;
 
-              if !status.success() {
-                  return Err("Không thể tải Java tự động từ Adoptium. Vui lòng kiểm tra kết nối mạng!".to_string());
+              if !output.status.success() {
+                  let err_msg = String::from_utf8_lossy(&output.stderr);
+                  return Err(format!(
+                      "Không thể tải Java {} tự động từ Adoptium. Vui lòng kiểm tra mạng! ({})",
+                      target_major,
+                      err_msg.trim()
+                  ));
               }
 
-              if let Some(installed) = find_javaw_in_dir(&runtime_dir) {
-                  return Ok(installed);
-              }
-
-              Ok(direct.to_string_lossy().to_string())
+              find_javaw_in_dir(&runtime_dir).ok_or_else(|| {
+                  format!("Đã giải nén Java {} nhưng không tìm thấy javaw.exe trong {}", target_major, runtime_dir.display())
+              })
           }
 
           #[tauri::command]
-          fn open_minecraft_dir() -> Result<String, String> {
-              let dir = get_client_dir();
-              let _ = fs::create_dir_all(&dir);
+          async fn install_java_runtime(major_version: Option<u32>) -> Result<Value, String> {
+              let target = major_version.unwrap_or(21);
+              let path = tauri::async_runtime::spawn_blocking(move || install_java_internal(target))
+                  .await
+                  .map_err(|e| format!("Lỗi luồng tải Java: {}", e))??;
+              Ok(json!({
+                  "path": path,
+                  "version": target,
+                  "vendor": "Opsidian Runtime (Eclipse Temurin)",
+                  "isInternal": true
+              }))
+          }
+
+          #[tauri::command]
+          async fn install_java_25(major_version: Option<u32>) -> Result<String, String> {
+              let target = major_version.unwrap_or(21);
+              tauri::async_runtime::spawn_blocking(move || install_java_internal(target))
+                  .await
+                  .map_err(|e| format!("Lỗi luồng tải Java: {}", e))?
+          }
+
+          #[tauri::command]
+          fn open_minecraft_dir(dir: Option<String>) -> Result<String, String> {
+              let path = get_client_dir(dir.as_deref());
+              let _ = fs::create_dir_all(&path);
               Command::new("explorer")
-                  .arg(&dir)
+                  .arg(&path)
                   .spawn()
                   .map_err(|e| e.to_string())?;
-              Ok(dir.to_string_lossy().to_string())
+              Ok(path.to_string_lossy().to_string())
           }
 
           #[tauri::command]
-          fn launch_minecraft(payload: Value) -> Result<String, String> {
-              let client_dir = get_client_dir();
-              let mods_dir = client_dir.join("mods");
-              let libs_dir = client_dir.join("libraries");
-              let assets_dir = client_dir.join("assets");
-              let _ = fs::create_dir_all(&mods_dir);
+          fn open_client_dir(dir: Option<String>) -> Result<String, String> {
+              open_minecraft_dir(dir)
+          }
 
-              // 1. Kiểm tra và tự tải Java nếu máy chưa có
-              let mut java_path = payload.get("javaPath")
+          #[tauri::command]
+          fn open_url(url: String) -> Result<(), String> {
+              let trimmed = url.trim();
+              if !trimmed.starts_with("https://") && !trimmed.starts_with("http://") {
+                  return Err("Đường dẫn không hợp lệ.".to_string());
+              }
+              Command::new("rundll32")
+                  .args(["url.dll,FileProtocolHandler", trimmed])
+                  .spawn()
+                  .map_err(|e| format!("Không thể mở trình duyệt ngoài: {}", e))?;
+              Ok(())
+          }
+
+          #[tauri::command]
+          async fn launch_minecraft(app: tauri::AppHandle, payload: Value) -> Result<String, String> {
+              tauri::async_runtime::spawn_blocking(move || launch_minecraft_sync(&app, payload))
+                  .await
+                  .map_err(|e| format!("Lỗi luồng khởi chạy: {}", e))?
+          }
+
+          fn launch_minecraft_sync(app: &tauri::AppHandle, payload: Value) -> Result<String, String> {
+              let raw_game_dir = payload.get("gameDir").and_then(|v| v.as_str());
+              let client_dir = get_client_dir(raw_game_dir);
+              let logs_dir = client_dir.join("logs");
+              let _ = fs::create_dir_all(&client_dir);
+              let _ = fs::create_dir_all(&logs_dir);
+
+              let version = payload
+                  .get("version")
                   .and_then(|v| v.as_str())
-                  .unwrap_or("")
+                  .filter(|s| !s.trim().is_empty())
+                  .unwrap_or("1.21.11")
                   .to_string();
 
-              if java_path.is_empty() || java_path == "java" || java_path == "javaw" {
+              let loader = payload
+                  .get("loader")
+                  .and_then(|v| v.as_str())
+                  .unwrap_or("fabric")
+                  .to_lowercase();
+
+              let ram_mb = read_ram_mb(&payload);
+              let min_ram_mb = read_min_ram_mb(&payload, ram_mb);
+              let low_ram_mode = ram_mb <= 2560;
+              let auto_clean_mods = payload.get("autoCleanMods").and_then(|v| v.as_bool()).unwrap_or(true);
+              let mods_array = payload.get("mods").and_then(|v| v.as_array());
+
+              // 1. Resolve or auto-install suitable Java runtime
+              emit_progress(app, "runtime", 8, "Đang kiểm tra phiên bản Java trên máy...");
+              let req_java = payload
+                  .get("requiredJavaVersion")
+                  .and_then(|v| v.as_u64())
+                  .map(|v| v as u32)
+                  .unwrap_or_else(|| required_java_for_version(&version, mods_array));
+
+              let mut java_path = payload
+                  .get("javaPath")
+                  .and_then(|v| v.as_str())
+                  .unwrap_or("")
+                  .trim()
+                  .to_string();
+
+              let explicit_exists = !java_path.is_empty()
+                  && java_path != "java"
+                  && java_path != "javaw"
+                  && PathBuf::from(&java_path).exists();
+
+              if !explicit_exists {
                   let detected = detect_java();
-                  if let Some(first) = detected.first() {
-                      if first != "javaw" {
-                          java_path = first.clone();
+                  if let Some(best) = detected.iter().find(|p| *p != "javaw" && parse_java_major(p) == req_java) {
+                      java_path = best.clone();
+                  } else if let Some(newer) = detected.iter().find(|p| *p != "javaw" && parse_java_major(p) >= req_java && req_java >= 17) {
+                      java_path = newer.clone();
+                  } else if let Some(any_real) = detected.iter().find(|p| *p != "javaw" && PathBuf::from(p).exists()) {
+                      let found_ver = parse_java_major(any_real);
+                      if found_ver >= req_java || (found_ver == 0 && req_java <= 21) {
+                          java_path = any_real.clone();
+                      } else {
+                          java_path.clear();
                       }
+                  } else {
+                      java_path.clear();
                   }
               }
 
-              if java_path.is_empty() || java_path == "java" || java_path == "javaw" {
-                  if let Ok(j_installed) = install_java_25() {
-                      java_path = j_installed;
-                  } else {
-                      java_path = "javaw".to_string();
-                  }
+              if java_path.is_empty() {
+                  let dl_major = if req_java >= 25 { 21 } else { req_java };
+                  emit_progress(
+                      app,
+                      "runtime",
+                      10,
+                      &format!("Chưa có Java {} — đang tự tải Temurin {}...", dl_major, dl_major),
+                  );
+                  java_path = match install_java_internal(req_java) {
+                      Ok(p) => p,
+                      Err(e) => {
+                          if req_java >= 25 {
+                              install_java_internal(21).map_err(|_| e)?
+                          } else {
+                              return Err(e);
+                          }
+                      }
+                  };
               }
 
               if java_path.ends_with("java.exe") {
@@ -259,90 +1011,244 @@ jobs:
                   }
               }
 
-              // 2. Dọn dẹp mod gây lỗi phiên bản / thiếu Java 22+ khi bật chế độ chống crash
-              let auto_clean_mods = payload.get("autoCleanMods").and_then(|v| v.as_bool()).unwrap_or(true);
-              if auto_clean_mods {
-                  if let Ok(entries) = fs::read_dir(&mods_dir) {
-                      for entry in entries.flatten() {
-                          let fname = entry.file_name().to_string_lossy().to_lowercase();
-                          if fname.contains("noisium") || fname.contains("1.21.6") || fname.contains("c2me") {
-                              let _ = fs::remove_file(entry.path());
+              // 2. Write PowerShell bootstrap script & launch config JSON, then execute
+              let script_path = client_dir.join("opsidian-bootstrap.ps1");
+              let config_path = client_dir.join("opsidian-launch-config.json");
+              let result_path = client_dir.join("opsidian-launch-result.json");
+              let _ = fs::remove_file(&result_path);
+
+              fs::write(&script_path, BOOTSTRAP_PS1)
+                  .map_err(|e| format!("Không thể ghi script cài đặt: {}", e))?;
+
+              let bootstrap_cfg = json!({
+                  "clientDir": client_dir.to_string_lossy().to_string(),
+                  "version": version,
+                  "loader": loader,
+                  "ramMb": ram_mb,
+                  "autoCleanMods": auto_clean_mods,
+                  "mods": payload.get("mods").cloned().unwrap_or_else(|| json!([]))
+              });
+              fs::write(
+                  &config_path,
+                  serde_json::to_string_pretty(&bootstrap_cfg).unwrap_or_else(|_| "{}".to_string()),
+              )
+              .map_err(|e| format!("Không thể ghi cấu hình khởi chạy: {}", e))?;
+
+              let mut child = Command::new("powershell")
+                  .args([
+                      "-NoProfile",
+                      "-ExecutionPolicy",
+                      "Bypass",
+                      "-File",
+                      &script_path.to_string_lossy(),
+                      "-ConfigPath",
+                      &config_path.to_string_lossy(),
+                  ])
+                  .stdout(Stdio::piped())
+                  .stderr(Stdio::piped())
+                  .creation_flags(CREATE_NO_WINDOW)
+                  .spawn()
+                  .map_err(|e| format!("Không thể chạy trình tải tài nguyên Minecraft: {}", e))?;
+
+              let mut last_stdout_lines: Vec<String> = Vec::new();
+              if let Some(stdout) = child.stdout.take() {
+                  let reader = BufReader::new(stdout);
+                  for line_res in reader.lines() {
+                      if let Ok(line) = line_res {
+                          if let Some(rest) = line.strip_prefix("PROGRESS|") {
+                              let parts: Vec<&str> = rest.splitn(3, '|').collect();
+                              if parts.len() == 3 {
+                                  let pct = parts[1].parse::<i32>().unwrap_or(50);
+                                  emit_progress(app, parts[0], pct, parts[2]);
+                              }
+                          } else if !line.trim().is_empty() {
+                              last_stdout_lines.push(line);
+                              if last_stdout_lines.len() > 20 {
+                                  last_stdout_lines.remove(0);
+                              }
                           }
                       }
                   }
               }
 
-              if let Some(mods) = payload.get("mods").and_then(|v| v.as_array()) {
-                  for m in mods {
-                      let enabled = m.get("enabled").and_then(|v| v.as_bool()).unwrap_or(true);
-                      let url = m.get("downloadUrl").and_then(|v| v.as_str()).unwrap_or("");
-                      let file_name = m.get("fileName").and_then(|v| v.as_str()).unwrap_or("");
-                      if enabled && !url.is_empty() && !file_name.is_empty() {
-                          let dest = mods_dir.join(file_name);
-                          if !dest.exists() {
-                              let dl_cmd = format!(
-                                  "$ProgressPreference = 'SilentlyContinue'; Invoke-WebRequest -Uri '{}' -OutFile '{}'",
-                                  url,
-                                  dest.to_string_lossy()
-                              );
-                              let _ = Command::new("powershell")
-                                  .args(["-NoProfile", "-WindowStyle", "Hidden", "-Command", &dl_cmd])
-                                  .creation_flags(CREATE_NO_WINDOW)
-                                  .status();
-                          }
-                      }
-                  }
+              let mut stderr_text = String::new();
+              if let Some(mut stderr) = child.stderr.take() {
+                  use std::io::Read;
+                  let _ = stderr.read_to_string(&mut stderr_text);
               }
 
-              let version = payload.get("version")
-                  .and_then(|v| v.as_str())
-                  .unwrap_or("1.21.11");
+              let status = child
+                  .wait()
+                  .map_err(|e| format!("Lỗi chờ trình tải tài nguyên: {}", e))?;
 
-              let version_dir = client_dir.join("versions").join(version);
-              let version_jar = version_dir.join(format!("{}.jar", version));
-              let natives_dir = version_dir.join("natives");
-
-              if !version_jar.exists() {
+              if !status.success() {
+                  let detail = if !stderr_text.trim().is_empty() {
+                      stderr_text.trim().lines().take(5).collect::<Vec<_>>().join(" ")
+                  } else {
+                      last_stdout_lines.join(" ")
+                  };
                   return Err(format!(
-                      "Chưa tìm thấy tệp Minecraft {} trong .opsidian-client/versions/{}!",
-                      version, version
+                      "Lỗi chuẩn bị Minecraft {}: {}",
+                      version,
+                      if detail.is_empty() {
+                          "Kiểm tra kết nối mạng và thử lại.".to_string()
+                      } else {
+                          detail
+                      }
                   ));
               }
 
-              let mut cp_entries: Vec<String> = Vec::new();
-              collect_jars(&libs_dir, &mut cp_entries);
-              cp_entries.push(version_jar.to_string_lossy().to_string());
-              let classpath = cp_entries.join(";");
+              let raw_result = fs::read_to_string(&result_path)
+                  .map_err(|e| format!("Không đọc được kết quả cài đặt Minecraft: {}", e))?;
+              let clean_result = raw_result.trim_start_matches('\u{feff}');
+              let res: Value = serde_json::from_str(clean_result)
+                  .map_err(|e| format!("Dữ liệu khởi chạy không hợp lệ: {}", e))?;
 
-              let has_fabric = cp_entries.iter().any(|p| p.to_lowercase().contains("fabric-loader"));
-              let main_class = if has_fabric {
-                  "net.fabricmc.loader.impl.launch.knot.KnotClient"
-              } else {
-                  "net.minecraft.client.main.Main"
-              };
-
-              let username = payload.get("username")
+              let main_class = res
+                  .get("mainClass")
                   .and_then(|v| v.as_str())
-                  .filter(|s| !s.is_empty())
+                  .unwrap_or("net.minecraft.client.main.Main");
+              let asset_index = res
+                  .get("assetIndex")
+                  .and_then(|v| v.as_str())
+                  .unwrap_or("19");
+              let cp_file = res
+                  .get("classpathFile")
+                  .and_then(|v| v.as_str())
+                  .unwrap_or("");
+              let natives_dir = res
+                  .get("nativesDir")
+                  .and_then(|v| v.as_str())
+                  .unwrap_or("");
+              let launch_version_id = res
+                  .get("versionId")
+                  .and_then(|v| v.as_str())
+                  .unwrap_or(&version);
+
+              let classpath = fs::read_to_string(cp_file)
+                  .map_err(|e| format!("Không đọc được classpath: {}", e))?
+                  .trim_start_matches('\u{feff}')
+                  .trim()
+                  .to_string();
+
+              if classpath.is_empty() {
+                  return Err(format!("Classpath trống cho Minecraft {}!", version));
+              }
+
+              let username = payload
+                  .get("username")
+                  .and_then(|v| v.as_str())
+                  .filter(|s| !s.trim().is_empty())
                   .unwrap_or("OpsidianUser");
+              let account_type = payload
+                  .get("accountType")
+                  .and_then(|v| v.as_str())
+                  .unwrap_or("crack");
 
-              let ram_gb = payload.get("ramGb").and_then(|v| v.as_u64()).unwrap_or(2);
-              let min_ram = if ram_gb <= 2 { 1 } else { 2 };
+              let uuid_owned = payload
+                  .get("uuid")
+                  .and_then(|v| v.as_str())
+                  .filter(|s| !s.trim().is_empty() && s.contains('-'))
+                  .map(|s| s.to_string())
+                  .unwrap_or_else(|| offline_uuid(username));
 
-              Command::new(&java_path)
-                  .arg(format!("-Xms{}G", min_ram))
-                  .arg(format!("-Xmx{}G", ram_gb))
-                  .arg("-XX:+UseG1GC")
-                  .arg("-XX:+ParallelRefProcEnabled")
-                  .arg("-XX:MaxGCPauseMillis=200")
-                  .arg("-XX:+UnlockExperimentalVMOptions")
-                  .arg("-XX:+DisableExplicitGC")
-                  .arg("-XX:G1NewSizePercent=30")
-                  .arg("-XX:G1MaxNewSizePercent=40")
-                  .arg("-XX:G1HeapRegionSize=8M")
-                  .arg("-XX:G1ReservePercent=20")
-                  .arg("-XX:+PerfDisableSharedMem")
-                  .arg(format!("-Djava.library.path={}", natives_dir.to_string_lossy()))
+              let access_token = payload
+                  .get("accessToken")
+                  .and_then(|v| v.as_str())
+                  .filter(|s| !s.trim().is_empty())
+                  .unwrap_or("0");
+
+              let user_type = if account_type == "microsoft" { "msa" } else { "legacy" };
+              let assets_dir = client_dir.join("assets");
+
+              // 3. Build conflict-free JVM arguments (ultra-tuned for 2GB RAM when ramMb <= 2560)
+              let mut jvm_args: Vec<String> = vec![
+                  format!("-Xms{}M", min_ram_mb),
+                  format!("-Xmx{}M", ram_mb),
+              ];
+
+              if low_ram_mode {
+                  for flag in [
+                      "-XX:+UseG1GC",
+                      "-XX:+UnlockExperimentalVMOptions",
+                      "-XX:+DisableExplicitGC",
+                      "-XX:MaxGCPauseMillis=100",
+                      "-XX:G1HeapRegionSize=4M",
+                      "-XX:G1ReservePercent=15",
+                      "-XX:InitiatingHeapOccupancyPercent=20",
+                      "-XX:+UseStringDeduplication",
+                      "-XX:+UseCompressedOops",
+                      "-XX:+UseCompressedClassPointers",
+                      "-XX:+PerfDisableSharedMem",
+                      "-Ddfu.lazy=true",
+                      "-Dio.netty.allocator.maxOrder=9",
+                      "-Dminecraft.telemetry.disabled=true",
+                  ] {
+                      jvm_args.push(flag.to_string());
+                  }
+              } else {
+                  let mut has_gc = false;
+                  if let Some(extra) = payload.get("jvmArgs").and_then(|v| v.as_array()) {
+                      for item in extra {
+                          if let Some(flag) = item.as_str() {
+                              let f = flag.trim();
+                              if f.is_empty() || f.starts_with("-Xms") || f.starts_with("-Xmx") {
+                                  continue;
+                              }
+                              if f.starts_with("-javaagent:authlib-injector.jar") && !client_dir.join("authlib-injector.jar").exists() {
+                                  continue;
+                              }
+                              let is_gc = f == "-XX:+UseG1GC"
+                                  || f == "-XX:+UseZGC"
+                                  || f == "-XX:+UseShenandoahGC"
+                                  || f == "-XX:+UseParallelGC";
+                              if is_gc {
+                                  if has_gc {
+                                      continue;
+                                  }
+                                  has_gc = true;
+                              }
+                              if !jvm_args.iter().any(|existing| existing == f) {
+                                  jvm_args.push(f.to_string());
+                              }
+                          }
+                      }
+                  }
+                  if !has_gc {
+                      jvm_args.push("-XX:+UseG1GC".to_string());
+                  }
+              }
+
+              // Add javaagent for Ely.by only if the jar actually exists
+              if account_type == "elyby" && client_dir.join("authlib-injector.jar").exists() {
+                  let agent = "-javaagent:authlib-injector.jar=ely.by".to_string();
+                  if !jvm_args.iter().any(|f| f == &agent) {
+                      jvm_args.push(agent);
+                  }
+              }
+
+              // 4. Redirect stdout/stderr to log file so startup crashes are diagnosable
+              let log_path = logs_dir.join("opsidian-launch.log");
+              let stdout_log = OpenOptions::new()
+                  .create(true)
+                  .write(true)
+                  .truncate(true)
+                  .open(&log_path)
+                  .ok();
+              let stderr_log = stdout_log.as_ref().and_then(|f| f.try_clone().ok());
+
+              emit_progress(
+                  app,
+                  "java",
+                  95,
+                  &format!("Đang mở cửa sổ Minecraft {} ({} MB RAM)...", version, ram_mb),
+              );
+
+              let mut cmd = Command::new(&java_path);
+              for flag in &jvm_args {
+                  cmd.arg(flag);
+              }
+              cmd.arg(format!("-Djava.library.path={}", natives_dir))
                   .arg("-Dminecraft.launcher.brand=OpsidianClient")
                   .arg("-Dminecraft.launcher.version=1.1.0")
                   .arg("-cp")
@@ -351,25 +1257,74 @@ jobs:
                   .arg("--username")
                   .arg(username)
                   .arg("--version")
-                  .arg(version)
+                  .arg(launch_version_id)
                   .arg("--gameDir")
                   .arg(&client_dir)
                   .arg("--assetsDir")
                   .arg(&assets_dir)
                   .arg("--assetIndex")
-                  .arg("19")
+                  .arg(asset_index)
                   .arg("--uuid")
-                  .arg("00000000-0000-0000-0000-000000000000")
+                  .arg(&uuid_owned)
                   .arg("--accessToken")
-                  .arg("0")
+                  .arg(access_token)
                   .arg("--userType")
-                  .arg("legacy")
-                  .current_dir(&client_dir)
-                  .creation_flags(CREATE_NO_WINDOW)
+                  .arg(user_type);
+
+              if let Some(w) = payload.get("width").and_then(|v| v.as_u64()) {
+                  if w >= 640 {
+                      cmd.arg("--width").arg(w.to_string());
+                  }
+              }
+              if let Some(h) = payload.get("height").and_then(|v| v.as_u64()) {
+                  if h >= 480 {
+                      cmd.arg("--height").arg(h.to_string());
+                  }
+              }
+              if payload.get("fullscreen").and_then(|v| v.as_bool()).unwrap_or(false) {
+                  cmd.arg("--fullscreen");
+              }
+              if let Some(server) = payload.get("quickPlayServer").and_then(|v| v.as_str()) {
+                  let srv = server.trim();
+                  if !srv.is_empty() {
+                      cmd.arg("--quickPlayMultiplayer").arg(srv);
+                  }
+              }
+
+              cmd.current_dir(&client_dir).creation_flags(CREATE_NO_WINDOW);
+              if let Some(f) = stdout_log {
+                  cmd.stdout(Stdio::from(f));
+              }
+              if let Some(f) = stderr_log {
+                  cmd.stderr(Stdio::from(f));
+              }
+
+              let mut game_child = cmd
                   .spawn()
                   .map_err(|e| format!("Lỗi khởi chạy Java ({}): {}", java_path, e))?;
 
-              Ok(format!("Đang khởi động Minecraft {} ({}GB RAM)...", version, ram_gb))
+              // Detect immediate startup crashes and return real error log tail
+              thread::sleep(Duration::from_millis(1600));
+              if let Ok(Some(exit_status)) = game_child.try_wait() {
+                  let tail = tail_file(&log_path, 12);
+                  let reason = if tail.trim().is_empty() {
+                      format!("Mã thoát: {:?}", exit_status.code())
+                  } else {
+                      tail
+                  };
+                  return Err(format!(
+                      "Minecraft {} đã thoát ngay khi khởi động ({}).\nXem log tại: .opsidian-client/logs/opsidian-launch.log",
+                      version, reason
+                  ));
+              }
+
+              emit_progress(app, "done", 100, "Minecraft đã khởi chạy thành công!");
+              Ok(format!(
+                  "Đang chạy Minecraft {} ({} MB RAM{})",
+                  version,
+                  ram_mb,
+                  if low_ram_mode { " · Chế độ Siêu nhẹ 2GB" } else { "" }
+              ))
           }
 
           #[cfg_attr(mobile, tauri::mobile_entry_point)]
@@ -377,8 +1332,11 @@ jobs:
               tauri::Builder::default()
                   .invoke_handler(tauri::generate_handler![
                       detect_java,
+                      install_java_runtime,
                       install_java_25,
+                      open_client_dir,
                       open_minecraft_dir,
+                      open_url,
                       launch_minecraft
                   ])
                   .run(tauri::generate_context!())

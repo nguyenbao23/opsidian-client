@@ -133,6 +133,7 @@ export interface MinecraftInstance {
 }
 
 export type JvmPreset =
+  | 'low_ram_2gb'
   | 'balanced'
   | 'aikar'
   | 'zgc'
