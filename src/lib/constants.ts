@@ -241,30 +241,47 @@ export const FALLBACK_MC_VERSIONS = [
   '1.0',
 ];
 
-export const FPS_OPTIMIZATION_MODS = [
-  { slug: 'fabric-api', title: 'Fabric API', role: 'Thư viện nền tảng bắt buộc cho hầu hết mod Fabric' },
-  { slug: 'cloth-config', title: 'Cloth Config API', role: 'Thư viện cấu hình bắt buộc cho FastQuit, More Culling và nhiều mod tối ưu' },
-  { slug: 'forge-config-api-port', title: 'Forge Config API Port', role: 'Thư viện cấu hình bắt buộc cho More Culling & Remove Reloading Screen' },
-  { slug: 'sodium', title: 'Sodium', role: 'Tăng FPS GPU vượt trội, thay thế engine render' },
-  { slug: 'lithium', title: 'Lithium', role: 'Tối ưu logic vật lý, AI và tick CPU' },
-  { slug: 'ferrite-core', title: 'FerriteCore', role: 'Giảm 30–45% mức sử dụng RAM' },
-  { slug: 'immediatelyfast', title: 'ImmediatelyFast', role: 'Tăng tốc render UI, entity và chữ' },
-  { slug: 'entityculling', title: 'Entity Culling', role: 'Ẩn entity bị khuất sau tường' },
-  { slug: 'dynamic-fps', title: 'Dynamic FPS', role: 'Giảm tải GPU/CPU khi thu nhỏ cửa sổ' },
-  { slug: 'modernfix', title: 'ModernFix', role: 'Khởi động nhanh hơn và vá rò rỉ bộ nhớ' },
-  { slug: 'krypton', title: 'Krypton', role: 'Tối ưu gói tin mạng và giảm độ trễ khi chơi server' },
-  { slug: 'moreculling', title: 'More Culling', role: 'Tối ưu render mặt khối bị che khuất' },
-  { slug: 'ksyxis', title: 'Ksyxis', role: 'Tăng tốc nạp thế giới bằng cách bỏ tải chunk thừa khi vào map' },
-  { slug: 'badoptimizations', title: 'BadOptimizations', role: 'Cắt giảm tính toán thừa ánh sáng/màu trời' },
-  { slug: 'modmenu', title: 'Mod Menu', role: 'Giao diện quản lý và chỉnh cấu hình các mod Fabric ngay trong game' },
-  { slug: 'iris', title: 'Iris Shaders', role: 'Hỗ trợ shader hiện đại, ổn định và tối ưu cao cùng Sodium' },
-  { slug: 'vmp-fabric', title: 'Very Many Players', role: 'Ổn định TPS khi đông người chơi' },
-  { slug: 'scalablelux', title: 'ScalableLux', role: 'Tăng tốc tính toán ánh sáng đa luồng siêu nhanh' },
-  { slug: 'threadtweak', title: 'ThreadTweak', role: 'Tối ưu lịch luồng CPU, giảm giật khung hình' },
-  { slug: 'rrls', title: 'Remove Reloading Screen', role: 'Nạp tài nguyên nền, không đóng băng màn hình' },
-  { slug: 'fastquit', title: 'FastQuit', role: 'Thoát thế giới ngay lập tức không chờ lưu lâu' },
-  { slug: 'language-reload', title: 'Language Reload', role: 'Chuyển ngôn ngữ tức thì và tiết kiệm bộ nhớ' },
-  { slug: 'c2me-fabric', title: 'C2ME (Concurrent Chunk Engine)', role: 'Tăng tốc sinh và tải chunk đa luồng cho Fabric 1.21.11 (yêu cầu Java 22+/25)' },
+export const FPS_OPTIMIZATION_MODS: Array<{
+  slug: string;
+  title: string;
+  role: string;
+  loaders?: ReadonlyArray<Exclude<ModLoader, 'vanilla'>>;
+  minMinor?: number;
+  maxMinor?: number;
+}> = [
+  { slug: 'fabric-api', title: 'Fabric API', role: 'Thư viện nền tảng bắt buộc cho hầu hết mod Fabric', loaders: ['fabric', 'quilt'] },
+  { slug: 'cloth-config', title: 'Cloth Config API', role: 'Thư viện cấu hình bắt buộc cho nhiều mod tối ưu' },
+  { slug: 'forge-config-api-port', title: 'Forge Config API Port', role: 'Thư viện cấu hình bắt buộc cho More Culling & RRLS', loaders: ['fabric', 'quilt'] },
+  { slug: 'sodium', title: 'Sodium', role: 'Tăng FPS GPU vượt trội, thay thế engine render', loaders: ['fabric', 'quilt', 'neoforge'], minMinor: 16 },
+  { slug: 'embeddium', title: 'Embeddium', role: 'Bản port Sodium siêu ổn định cho Forge/NeoForge (1.16–1.21)', loaders: ['forge', 'neoforge'], minMinor: 16, maxMinor: 21 },
+  { slug: 'indium', title: 'Indium', role: 'Tương thích Fabric Rendering API với Sodium (MC < 1.21.2)', loaders: ['fabric', 'quilt'], minMinor: 16, maxMinor: 20 },
+  { slug: 'lithium', title: 'Lithium', role: 'Tối ưu logic vật lý, AI và tick CPU', minMinor: 16 },
+  { slug: 'ferrite-core', title: 'FerriteCore', role: 'Giảm 30–45% mức sử dụng RAM', minMinor: 16 },
+  { slug: 'immediatelyfast', title: 'ImmediatelyFast', role: 'Tăng tốc render UI, entity và chữ', minMinor: 18 },
+  { slug: 'entityculling', title: 'Entity Culling', role: 'Ẩn entity bị khuất sau tường', minMinor: 16 },
+  { slug: 'dynamic-fps', title: 'Dynamic FPS', role: 'Giảm tải GPU/CPU khi thu nhỏ cửa sổ', minMinor: 16 },
+  { slug: 'modernfix', title: 'ModernFix', role: 'Khởi động nhanh hơn và vá rò rỉ bộ nhớ (1.16–1.21)', minMinor: 16 },
+  { slug: 'krypton', title: 'Krypton', role: 'Tối ưu gói tin mạng và giảm độ trễ server', loaders: ['fabric', 'quilt'], minMinor: 16 },
+  { slug: 'moreculling', title: 'More Culling', role: 'Tối ưu render mặt khối bị che khuất', minMinor: 19 },
+  { slug: 'ksyxis', title: 'Ksyxis', role: 'Tăng tốc nạp thế giới bằng cách bỏ tải chunk thừa', minMinor: 16 },
+  { slug: 'badoptimizations', title: 'BadOptimizations', role: 'Cắt giảm tính toán thừa ánh sáng/màu trời', minMinor: 19 },
+  { slug: 'memoryleakfix', title: 'Memory Leak Fix', role: 'Sửa rò rỉ bộ nhớ cho MC 1.16–1.20.4', minMinor: 16, maxMinor: 20 },
+  { slug: 'lazydfu', title: 'LazyDFU', role: 'Tăng tốc khởi động MC 1.14–1.19.4', minMinor: 14, maxMinor: 19 },
+  { slug: 'starlight', title: 'Starlight', role: 'Engine ánh sáng siêu nhanh cho MC 1.17–1.20.4', minMinor: 17, maxMinor: 20 },
+  { slug: 'phosphor', title: 'Phosphor', role: 'Tối ưu ánh sáng cho MC 1.14–1.19.4', loaders: ['fabric', 'quilt'], minMinor: 14, maxMinor: 19 },
+  { slug: 'scalablelux', title: 'ScalableLux', role: 'Tăng tốc ánh sáng đa luồng cho MC 1.21+', minMinor: 21 },
+  { slug: 'clumps', title: 'Clumps', role: 'Gộp ngọc kinh nghiệm chống lag trên mọi phiên bản', minMinor: 14 },
+  { slug: 'alternate-current', title: 'Alternate Current', role: 'Giảm mạnh lag Redstone cho mọi phiên bản', minMinor: 16 },
+  { slug: 'debugify', title: 'Debugify', role: 'Sửa hàng loạt lỗi tối ưu & lag của Minecraft gốc', minMinor: 18 },
+  { slug: 'dashloader', title: 'DashLoader', role: 'Cache tài nguyên giúp mở game nhanh gấp 3 lần', loaders: ['fabric', 'quilt'], minMinor: 18, maxMinor: 20 },
+  { slug: 'fastboot', title: 'FastBoot', role: 'Tăng tốc quá trình khởi động game', minMinor: 16, maxMinor: 20 },
+  { slug: 'modmenu', title: 'Mod Menu', role: 'Giao diện quản lý cấu hình mod ngay trong game', loaders: ['fabric', 'quilt'], minMinor: 14 },
+  { slug: 'vmp-fabric', title: 'Very Many Players', role: 'Ổn định TPS khi đông người chơi', loaders: ['fabric', 'quilt'], minMinor: 18 },
+  { slug: 'threadtweak', title: 'ThreadTweak', role: 'Tối ưu lịch luồng CPU, giảm giật khung hình', loaders: ['fabric', 'quilt'], minMinor: 19 },
+  { slug: 'rrls', title: 'Remove Reloading Screen', role: 'Nạp tài nguyên nền, không đóng băng màn hình', minMinor: 18 },
+  { slug: 'fastquit', title: 'FastQuit', role: 'Thoát thế giới ngay lập tức không chờ lưu lâu', loaders: ['fabric', 'quilt'], minMinor: 19 },
+  { slug: 'language-reload', title: 'Language Reload', role: 'Chuyển ngôn ngữ tức thì và tiết kiệm bộ nhớ', loaders: ['fabric', 'quilt'], minMinor: 17 },
+  { slug: 'c2me-fabric', title: 'C2ME (Concurrent Chunk Engine)', role: 'Tăng tốc sinh và tải chunk đa luồng (MC 1.18+, yêu cầu RAM >= 4GB)', loaders: ['fabric', 'quilt'], minMinor: 18 },
 ];
 
 export const JVM_PRESETS: Record<
@@ -1189,6 +1206,34 @@ export function getSuggestedJavaTarget(mcVersion: string): '25' | '21' | '17' | 
   if (req >= 21) return '21';
   if (req >= 17) return '17';
   return '8';
+}
+
+export function getMcMinorVersion(mcVersion: string): number {
+  const v = mcVersion.trim();
+  if (/^26(\.|$)/.test(v) || /^25w/.test(v)) return 26;
+  const match = v.match(/^1\.(\d+)/);
+  return match ? Number(match[1]) : 21;
+}
+
+export function isLoaderSupportedForVersion(mcVersion: string, loader: ModLoader): boolean {
+  if (loader === 'vanilla') return true;
+  const minor = getMcMinorVersion(mcVersion);
+  if (loader === 'fabric' || loader === 'quilt') return minor >= 14;
+  if (loader === 'neoforge') return minor >= 20;
+  return minor >= 7;
+}
+
+/**
+ * Isolated per-version/loader profile folder key under .opsidian-client/profiles/<profileKey>/
+ * so multiple versions (1.8.9, 1.20.1, 1.21.11...) never collide on mods, config, or saves.
+ */
+export function getProfileKey(instance: { mcVersion: string; loader: string }): string {
+  const ver = (instance.mcVersion || '1.21.11').trim().replace(/[^a-zA-Z0-9._-]/g, '_');
+  const rawLoader = (instance.loader || 'fabric').trim().toLowerCase();
+  const effectiveLoader = isLoaderSupportedForVersion(ver, rawLoader as ModLoader)
+    ? rawLoader
+    : 'vanilla';
+  return `${ver}-${effectiveLoader}`;
 }
 
 export const NEWS_ITEMS: NewsItem[] = [

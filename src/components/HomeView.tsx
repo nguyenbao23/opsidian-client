@@ -78,6 +78,7 @@ interface HomeViewProps {
   newerPatchVersion?: string | null;
   onOpenUpdater: () => void;
   launchState: LaunchState;
+  isGameRunning?: boolean;
   onLaunchInstance: (instance: MinecraftInstance, quickPlayServer?: string) => void;
   onCancelLaunch: () => void;
   onOpenMinecraftDir: () => void;
@@ -109,6 +110,7 @@ export function HomeView({
   newerPatchVersion,
   onOpenUpdater,
   launchState,
+  isGameRunning = false,
   onLaunchInstance,
   onCancelLaunch,
   onOpenMinecraftDir,
@@ -461,6 +463,16 @@ export function HomeView({
               >
                 <Loader2 className="h-4 w-4 animate-spin text-rose-300" />
                 <span>Hủy chạy</span>
+              </button>
+            ) : isGameRunning ? (
+              <button
+                type="button"
+                disabled
+                title="Minecraft đang chạy trên máy của bạn"
+                className="inline-flex items-center gap-2 px-6 py-2.5 rounded-lg bg-emerald-500/20 border border-emerald-400/55 text-sm font-extrabold tracking-wide text-emerald-200 cursor-default whitespace-nowrap shrink-0"
+              >
+                <span className="h-2.5 w-2.5 rounded-full bg-emerald-400 animate-pulse shrink-0" />
+                <span>ĐANG CHƠI</span>
               </button>
             ) : (
               <button

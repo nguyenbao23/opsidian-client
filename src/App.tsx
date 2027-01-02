@@ -23,8 +23,10 @@ import {
   FALLBACK_MC_VERSIONS,
   filterLatestPerMajor,
   findNewerPatchInSeries,
+  getProfileKey,
   getRequiredJavaVersion,
   getResolvedJvmArgs,
+  getSuggestedJavaTarget,
   DOWNLOAD_PAGE_URL,
   LOADER_LABELS,
   MC_UI_THEMES,
@@ -33,17 +35,20 @@ import {
 import {
   buildTauriLaunchPayload,
   cancelLaunchViaTauri,
+  isGameRunningViaTauri,
   isTauriRuntime,
   launchMinecraftViaTauri,
   openExternalUrl,
   openMinecraftDir,
   subscribeGameCrashed,
+  subscribeGameState,
   subscribeLaunchProgress,
   type LaunchStageKey,
   type LaunchState,
 } from './lib/tauriBridge';
 import { loadLanguage, saveLanguage, type LanguageCode } from './lib/i18n';
 import { checkClientUpdate, fetchMojangVersions, resolveModrinthModBySlug } from './lib/api';
+import { getHudSlugsForModules } from './lib/hudModules';
 import {
   buildInstalledFpsMod,
   MOD_DEPENDENCY_MAP,
@@ -130,6 +135,7 @@ export default function App() {
     progress: 0,
     message: '',
   });
+  const [isGameRunning, setIsGameRunning] = useState(false);
 
   const visibleMcVersions = useMemo(
     () => (showOlderVersions ? mcVersions : filterLatestPerMajor(mcVersions)),
@@ -219,6 +225,7 @@ export default function App() {
     let unlisten: (() => void) | null = null;
     void subscribeGameCrashed((evt) => {
       if (!active) return;
+      setIsGameRunning(false);
       const ver = evt.version || activeInstance.mcVersion;
       const codeText =
         typeof evt.exitCode === 'number' ? ` (mã thoát ${evt.exitCode})` : '';
@@ -236,6 +243,29 @@ export default function App() {
       if (unlisten) unlisten();
     };
   }, [activeInstance.mcVersion]);
+
+  useEffect(() => {
+    if (!isTauriRuntime()) return;
+    let active = true;
+    let unlisten: (() => void) | null = null;
+    void isGameRunningViaTauri().then((running) => {
+      if (active) setIsGameRunning(running);
+    });
+    void subscribeGameState((evt) => {
+      if (!active) return;
+      setIsGameRunning(evt.state === 'running');
+    }).then((fn) => {
+      if (!active) {
+        fn();
+      } else {
+        unlisten = fn;
+      }
+    });
+    return () => {
+      active = false;
+      if (unlisten) unlisten();
+    };
+  }, []);
 
   useEffect(() => {
     fetchMojangVersions(includeSnapshots)
@@ -301,6 +331,27 @@ export default function App() {
     }, 2800);
   };
 
+  const syncJavaForMcVersion = (mcVersion: string) => {
+    const suggested = getSuggestedJavaTarget(mcVersion);
+    setJavaSettings((prev) => {
+      if (prev.javaTarget === suggested) return prev;
+      return {
+        ...prev,
+        javaTarget: suggested,
+        // Clear stale manual javaPath when switching major Java versions so Tauri auto-picks the matching JDK
+        javaPath: '',
+      };
+    });
+  };
+
+  const handleSelectInstanceWithJava = (id: string) => {
+    setActiveInstanceId(id);
+    const target = instances.find((i) => i.id === id);
+    if (target) {
+      syncJavaForMcVersion(target.mcVersion);
+    }
+  };
+
   const handleCreateInstance = (
     data: Omit<MinecraftInstance, 'id' | 'mods' | 'createdAt'>
   ) => {
@@ -313,7 +364,9 @@ export default function App() {
     };
     setInstances((prev) => [next, ...prev]);
     setActiveInstanceId(newId);
-    showToast(`Đã tạo phiên bản ${next.name}`);
+    syncJavaForMcVersion(next.mcVersion);
+    const suggested = getSuggestedJavaTarget(next.mcVersion);
+    showToast(`Đã tạo ${next.name} · Tự chọn Java ${suggested} & tách thư mục profiles/${getProfileKey(next)}`);
   };
 
   const handleUpdateInstance = (
@@ -323,6 +376,9 @@ export default function App() {
     setInstances((prev) =>
       prev.map((inst) => (inst.id === id ? { ...inst, ...data } : inst))
     );
+    if (id === activeInstanceId) {
+      syncJavaForMcVersion(data.mcVersion);
+    }
     showToast(`Đã lưu thay đổi cho ${data.name}`);
   };
 
@@ -416,6 +472,7 @@ export default function App() {
 
   const handleCancelLaunch = () => {
     launchCancelRef.current = true;
+    setIsGameRunning(false);
     setLaunchState({
       active: false,
       stage: 'manifest',
@@ -434,9 +491,10 @@ export default function App() {
   };
 
   const handleOpenMinecraftDir = async () => {
+    const profileKey = getProfileKey(activeInstance);
     try {
-      await openMinecraftDir('.opsidian-client');
-      showToast('Đã mở thư mục .opsidian-client');
+      await openMinecraftDir('.opsidian-client', profileKey);
+      showToast(`Đã mở thư mục hồ sơ .opsidian-client/profiles/${profileKey}`);
     } catch (err) {
       showToast(
         err instanceof Error
@@ -598,6 +656,8 @@ export default function App() {
           requiredJavaVersion,
           autoCleanMods: autoCleanEnabled,
           inGameNotifications: inGameNotifyEnabled,
+          mcUiTheme: javaSettings.mcUiTheme || 'obsidian_emerald',
+          hudModSlugs: getHudSlugsForModules(modules).map((m) => m.slug),
           width: javaSettings.resolutionWidth,
           height: javaSettings.resolutionHeight,
           fullscreen: javaSettings.fullscreen,
@@ -1195,7 +1255,7 @@ export default function App() {
               readNewsIds={readNewsIds}
               onMarkNewsRead={handleMarkNewsRead}
               onMarkAllNewsRead={handleMarkAllNewsRead}
-              onSelectInstance={setActiveInstanceId}
+              onSelectInstance={handleSelectInstanceWithJava}
               onNavigate={setActiveView}
               onToggleMod={handleToggleMod}
               onRemoveMod={handleRemoveMod}
@@ -1210,6 +1270,7 @@ export default function App() {
               newerPatchVersion={activeNewerPatch}
               onOpenUpdater={() => openUpdater(activeInstance.id, 'mc')}
               launchState={launchState}
+              isGameRunning={isGameRunning}
               onLaunchInstance={handleLaunchInstance}
               onCancelLaunch={handleCancelLaunch}
               onOpenMinecraftDir={handleOpenMinecraftDir}
@@ -1229,7 +1290,7 @@ export default function App() {
               onToggleShowOlderVersions={setShowOlderVersions}
               includeSnapshots={includeSnapshots}
               onToggleSnapshots={setIncludeSnapshots}
-              onSelectInstance={setActiveInstanceId}
+              onSelectInstance={handleSelectInstanceWithJava}
               onCreateInstance={handleCreateInstance}
               onUpdateInstance={handleUpdateInstance}
               onCloneInstance={handleCloneInstance}
@@ -1237,6 +1298,7 @@ export default function App() {
               onOpenUpdater={openUpdater}
               onNavigate={setActiveView}
               launchState={launchState}
+              isGameRunning={isGameRunning}
               onLaunchInstance={handleLaunchInstance}
               onCancelLaunch={handleCancelLaunch}
               onOpenMinecraftDir={handleOpenMinecraftDir}
@@ -1253,10 +1315,14 @@ export default function App() {
           {activeView === 'modules' && (
             <ModulesView
               modules={modules}
+              activeInstance={activeInstance}
               onToggleModule={handleToggleModule}
               onUpdateModule={handleUpdateModule}
               onApplyPreset={handleApplyModulePreset}
               onResetModules={handleResetModules}
+              onSwitchLoader={handleSwitchInstanceLoader}
+              onInstallMod={handleInstallMod}
+              onShowToast={showToast}
             />
           )}
 

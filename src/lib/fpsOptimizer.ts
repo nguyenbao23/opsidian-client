@@ -250,7 +250,44 @@ export async function runAutoFpsOptimize(
   instance: MinecraftInstance,
   callbacks: AutoFpsCallbacks
 ): Promise<AutoFpsProgress> {
-  return installModPackBySlugs(instance, FPS_OPTIMIZATION_MODS, callbacks);
+  const mcVersion = instance.mcVersion.trim();
+  const minorMatch = mcVersion.match(/^1\.(\d+)/);
+  const minor = /^26(\.|$)/.test(mcVersion) ? 26 : minorMatch ? Number(minorMatch[1]) : 21;
+  const fabricSupported = minor >= 14;
+
+  // Classic versions like 1.8.9 / 1.12.2 cannot run Fabric; leave as-is cleanly
+  if (!fabricSupported && (instance.loader === 'vanilla' || instance.loader === 'fabric' || instance.loader === 'quilt')) {
+    const empty: AutoFpsProgress = {
+      phase: 'done',
+      mcVersion,
+      targetLoader: 'fabric',
+      switchedFromVanilla: false,
+      current: 0,
+      total: 0,
+      added: [],
+      skippedExisting: [],
+      unavailable: [`MC ${mcVersion} không hỗ trợ Fabric Loader (hãy dùng Forge hoặc chơi Vanilla với giao diện Opsidian).`],
+      fallbackMatched: [],
+    };
+    callbacks.onProgress?.(empty);
+    return empty;
+  }
+
+  const targetLoader: Exclude<ModLoader, 'vanilla'> =
+    instance.loader === 'vanilla' ? 'fabric' : instance.loader;
+  const isLowRam = (instance.ramMb || 2048) <= 2560;
+
+  const eligible = FPS_OPTIMIZATION_MODS.filter((mod) => {
+    if (mod.loaders && !mod.loaders.includes(targetLoader)) return false;
+    if (typeof mod.minMinor === 'number' && minor < mod.minMinor) return false;
+    if (typeof mod.maxMinor === 'number' && minor > mod.maxMinor) return false;
+    if (isLowRam && (mod.slug === 'c2me-fabric' || mod.slug === 'vmp-fabric' || mod.slug === 'iris')) {
+      return false;
+    }
+    return true;
+  });
+
+  return installModPackBySlugs(instance, eligible, callbacks);
 }
 
 export function formatAutoFpsSummary(result: AutoFpsProgress): string {

@@ -1,4 +1,5 @@
 import type { ClientModule, InstalledMod, MinecraftInstance, PlayerAccount } from '../types';
+import { getProfileKey, isLoaderSupportedForVersion } from './constants';
 
 export interface TauriLaunchPayload {
   version: string;
@@ -13,6 +14,7 @@ export interface TauriLaunchPayload {
   minRamMb?: number;
   javaPath: string;
   gameDir: string;
+  profileKey: string;
   jvmArgs: string[];
   mods: Array<{
     slug: string;
@@ -23,6 +25,17 @@ export interface TauriLaunchPayload {
     enabled: boolean;
   }>;
   activeModules: string[];
+  mcUiTheme?: string;
+  hudModSlugs?: string[];
+  moduleConfigs?: Array<{
+    id: string;
+    name: string;
+    enabled: boolean;
+    scale: number;
+    accentColor: string;
+    position: string;
+    keybind?: string;
+  }>;
   autoInstallJava?: boolean;
   requiredJavaVersion?: number;
   autoCleanMods?: boolean;
@@ -143,12 +156,18 @@ export function buildTauriLaunchPayload(
     requiredJavaVersion?: number;
     autoCleanMods?: boolean;
     inGameNotifications?: boolean;
+    mcUiTheme?: string;
+    hudModSlugs?: string[];
     width?: number;
     height?: number;
     fullscreen?: boolean;
   }
 ): TauriLaunchPayload {
-  const targetLoader = instance.loader === 'vanilla' ? 'fabric' : instance.loader;
+  const rawTargetLoader = instance.loader === 'vanilla' ? 'fabric' : instance.loader;
+  const targetLoader = isLoaderSupportedForVersion(instance.mcVersion, rawTargetLoader)
+    ? rawTargetLoader
+    : 'vanilla';
+  const profileKey = getProfileKey({ mcVersion: instance.mcVersion, loader: targetLoader });
   const normalizedDir =
     !gameDir || gameDir.trim().toLowerCase() === '.minecraft'
       ? '.opsidian-client'
@@ -174,6 +193,7 @@ export function buildTauriLaunchPayload(
     minRamMb: clampedMinMb,
     javaPath: javaPath || 'java',
     gameDir: normalizedDir,
+    profileKey,
     jvmArgs,
     mods: instance.mods
       .filter((m: InstalledMod) => m.enabled && Boolean(m.downloadUrl))
@@ -186,6 +206,17 @@ export function buildTauriLaunchPayload(
         enabled: m.enabled,
       })),
     activeModules: modules.filter((m) => m.enabled).map((m) => m.id),
+    mcUiTheme: options?.mcUiTheme || 'obsidian_emerald',
+    hudModSlugs: options?.hudModSlugs || [],
+    moduleConfigs: modules.map((m) => ({
+      id: m.id,
+      name: m.name,
+      enabled: m.enabled,
+      scale: m.scale,
+      accentColor: m.accentColor,
+      position: m.position,
+      keybind: m.keybind,
+    })),
     autoInstallJava: options?.autoInstallJava ?? true,
     requiredJavaVersion: options?.requiredJavaVersion,
     autoCleanMods: options?.autoCleanMods ?? true,
@@ -223,14 +254,18 @@ export async function cancelLaunchViaTauri(): Promise<void> {
   await tauriInvoke('cancel_launch');
 }
 
-export async function openClientDir(dir = '.opsidian-client'): Promise<void> {
+export async function openClientDir(
+  dir = '.opsidian-client',
+  profileKey?: string
+): Promise<void> {
   const target = !dir || dir.trim().toLowerCase() === '.minecraft' ? '.opsidian-client' : dir.trim();
+  const payload = profileKey ? { dir: target, gameDir: target, profileKey } : { dir: target, gameDir: target };
   try {
-    await tauriInvoke('open_client_dir', { dir: target, gameDir: target });
+    await tauriInvoke('open_client_dir', payload);
   } catch (err) {
     // Fallback for Rust backends exposing open_minecraft_dir with custom directory param
     if (!isTauriRuntime()) throw err;
-    await tauriInvoke('open_minecraft_dir', { dir: target, gameDir: target });
+    await tauriInvoke('open_minecraft_dir', payload);
   }
 }
 
@@ -434,10 +469,14 @@ export interface LatestCrashLogResult {
 }
 
 export async function readLatestCrashLogViaTauri(
-  gameDir = '.opsidian-client'
+  gameDir = '.opsidian-client',
+  profileKey?: string
 ): Promise<LatestCrashLogResult | null> {
   if (!isTauriRuntime()) return null;
-  return tauriInvoke<LatestCrashLogResult>('read_latest_crash_log', { gameDir });
+  return tauriInvoke<LatestCrashLogResult>('read_latest_crash_log', {
+    gameDir,
+    profileKey: profileKey || null,
+  });
 }
 
 export interface DeleteModJarsResult {
@@ -448,10 +487,15 @@ export interface DeleteModJarsResult {
 
 export async function deleteModJarsViaTauri(
   keywords: string[],
-  gameDir = '.opsidian-client'
+  gameDir = '.opsidian-client',
+  profileKey?: string
 ): Promise<DeleteModJarsResult | null> {
   if (!isTauriRuntime()) return null;
-  return tauriInvoke<DeleteModJarsResult>('delete_mod_jars', { keywords, gameDir });
+  return tauriInvoke<DeleteModJarsResult>('delete_mod_jars', {
+    keywords,
+    gameDir,
+    profileKey: profileKey || null,
+  });
 }
 
 export interface GameCrashedEvent {
@@ -474,5 +518,36 @@ export async function subscribeGameCrashed(
     });
   } catch {
     return () => undefined;
+  }
+}
+
+export interface GameStateEvent {
+  state: 'running' | 'stopped';
+  version?: string;
+  exitCode?: number | null;
+}
+
+export async function subscribeGameState(
+  onState: (data: GameStateEvent) => void
+): Promise<() => void> {
+  if (typeof window === 'undefined') return () => undefined;
+  const win = window as TauriWindow;
+  const listen = win.__TAURI__?.event?.listen;
+  if (typeof listen !== 'function') return () => undefined;
+  try {
+    return await listen<GameStateEvent>('game-state', (evt) => {
+      if (evt?.payload) onState(evt.payload);
+    });
+  } catch {
+    return () => undefined;
+  }
+}
+
+export async function isGameRunningViaTauri(): Promise<boolean> {
+  if (!isTauriRuntime()) return false;
+  try {
+    return Boolean(await tauriInvoke<boolean>('is_game_running'));
+  } catch {
+    return false;
   }
 }

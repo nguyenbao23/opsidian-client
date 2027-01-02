@@ -320,12 +320,520 @@ jobs:
             } catch {}
           }
 
+          function Get-PackFormatForVersion {
+            param([string]$McVer)
+            if ($McVer -match '^1\.21\.(\d+)') {
+              $p = [int]$Matches[1]
+              if ($p -ge 11) { return 75 }
+              if ($p -ge 9) { return 69 }
+              if ($p -ge 7) { return 64 }
+              if ($p -eq 6) { return 63 }
+              if ($p -eq 5) { return 55 }
+              if ($p -eq 4) { return 46 }
+              if ($p -ge 2) { return 42 }
+              return 34
+            }
+            if ($McVer -match '^1\.21$') { return 34 }
+            if ($McVer -match '^1\.20\.(\d+)') {
+              $p = [int]$Matches[1]
+              if ($p -ge 5) { return 32 }
+              if ($p -ge 3) { return 22 }
+              if ($p -eq 2) { return 18 }
+              return 15
+            }
+            if ($McVer -match '^1\.20$') { return 15 }
+            if ($McVer -match '^1\.19\.4') { return 13 }
+            if ($McVer -match '^1\.19\.3') { return 12 }
+            if ($McVer -match '^1\.19') { return 9 }
+            if ($McVer -match '^1\.18') { return 8 }
+            if ($McVer -match '^1\.17') { return 7 }
+            if ($McVer -match '^1\.16\.([2-5])') { return 6 }
+            if ($McVer -match '^1\.16') { return 5 }
+            if ($McVer -match '^1\.15') { return 5 }
+            if ($McVer -match '^1\.1[34]') { return 4 }
+            if ($McVer -match '^1\.1[12]') { return 3 }
+            if ($McVer -match '^1\.(?:9|10)') { return 2 }
+            if ($McVer -match '^1\.8') { return 1 }
+            return 4
+          }
+
+          function Add-ZipTextEntry {
+            param($Archive, [string]$EntryPath, [string]$Text)
+            $entry = $Archive.CreateEntry($EntryPath)
+            $stream = $entry.Open()
+            try {
+              $bytes = [System.Text.Encoding]::UTF8.GetBytes($Text)
+              $stream.Write($bytes, 0, $bytes.Length)
+            } finally {
+              $stream.Dispose()
+            }
+          }
+
+          function Add-ZipBitmapEntry {
+            param($Archive, [string]$EntryPath, $Bitmap)
+            $entry = $Archive.CreateEntry($EntryPath)
+            $ms = New-Object System.IO.MemoryStream
+            $stream = $entry.Open()
+            try {
+              $Bitmap.Save($ms, [System.Drawing.Imaging.ImageFormat]::Png)
+              $bytes = $ms.ToArray()
+              $stream.Write($bytes, 0, $bytes.Length)
+            } finally {
+              $stream.Dispose()
+              $ms.Dispose()
+            }
+          }
+
+          function New-SolidPanelBitmap {
+            param([int]$W, [int]$H, $BgColor, $BorderColor, $TopHighlight)
+            $bmp = New-Object System.Drawing.Bitmap($W, $H, [System.Drawing.Imaging.PixelFormat]::Format32bppArgb)
+            $g = [System.Drawing.Graphics]::FromImage($bmp)
+            try {
+              $g.Clear([System.Drawing.Color]::Transparent)
+              $bgBrush = New-Object System.Drawing.SolidBrush($BgColor)
+              $borderPen = New-Object System.Drawing.Pen($BorderColor, 1)
+              $hiPen = New-Object System.Drawing.Pen($TopHighlight, 1)
+              $g.FillRectangle($bgBrush, 1, 1, $W - 2, $H - 2)
+              $g.DrawLine($hiPen, 2, 1, $W - 3, 1)
+              $g.DrawRectangle($borderPen, 0, 0, $W - 1, $H - 1)
+              $bgBrush.Dispose(); $borderPen.Dispose(); $hiPen.Dispose()
+            } finally {
+              $g.Dispose()
+            }
+            return $bmp
+          }
+
+          function Install-OpsidianUiPack {
+            param(
+              [string]$ProfileDir,
+              [string]$Version,
+              [string]$Theme,
+              [string[]]$ActiveModules
+            )
+            try {
+              Add-Type -AssemblyName System.Drawing -ErrorAction Stop
+            } catch {
+              return ""
+            }
+            $rpDir = Join-Path $ProfileDir "resourcepacks"
+            if (-Not (Test-Path $rpDir)) {
+              New-Item -ItemType Directory -Force -Path $rpDir | Out-Null
+            }
+
+            $themeKey = if ($Theme) { $Theme.ToLowerInvariant() } else { "obsidian_emerald" }
+            $themeKey = ($themeKey -replace '[^a-z0-9_]', '_')
+            $safeVer = ($Version -replace '[^a-zA-Z0-9._-]', '_')
+            $packFileName = "opsidian-ui-$themeKey-$safeVer.zip"
+            $packPath = Join-Path $rpDir $packFileName
+
+            # Theme palette matching the Opsidian launcher lobby
+            $accentR = 16;  $accentG = 185; $accentB = 129
+            $secR    = 139; $secG    = 92;  $secB    = 246
+            $bgR     = 11;  $bgG     = 15;  $bgB     = 20
+            $themeLabel = "Obsidian Emerald"
+            if ($themeKey -eq "midnight_violet") {
+              $accentR = 168; $accentG = 85;  $accentB = 247
+              $secR    = 56;  $secG    = 189; $secB    = 248
+              $bgR     = 14;  $bgG     = 10;  $bgB     = 24
+              $themeLabel = "Midnight Violet"
+            } elseif ($themeKey -eq "crimson_nether") {
+              $accentR = 244; $accentG = 63;  $accentB = 94
+              $secR    = 251; $secG    = 146; $secB    = 60
+              $bgR     = 20;  $bgG     = 10;  $bgB     = 14
+              $themeLabel = "Crimson Nether"
+            } elseif ($themeKey -eq "frost_diamond") {
+              $accentR = 6;   $accentG = 182; $accentB = 212
+              $secR    = 56;  $secG    = 189; $secB    = 248
+              $bgR     = 8;   $bgG     = 16;  $bgB     = 24
+              $themeLabel = "Frost Diamond"
+            }
+
+            $cBg        = [System.Drawing.Color]::FromArgb(228, $bgR, $bgG, $bgB)
+            $cBgHover   = [System.Drawing.Color]::FromArgb(240, [Math]::Min(255, $bgR + 14), [Math]::Min(255, $bgG + 20), [Math]::Min(255, $bgB + 22))
+            $cBgDis     = [System.Drawing.Color]::FromArgb(180, 18, 22, 28)
+            $cBorder    = [System.Drawing.Color]::FromArgb(210, 48, 66, 84)
+            $cBorderDis = [System.Drawing.Color]::FromArgb(140, 34, 42, 52)
+            $cAccent    = [System.Drawing.Color]::FromArgb(255, $accentR, $accentG, $accentB)
+            $cAccentHi  = [System.Drawing.Color]::FromArgb(140, $accentR, $accentG, $accentB)
+            $cAccentDim = [System.Drawing.Color]::FromArgb(90, $accentR, $accentG, $accentB)
+            $cSec       = [System.Drawing.Color]::FromArgb(255, $secR, $secG, $secB)
+
+            $packFormat = Get-PackFormatForVersion -McVer $Version
+            $desc = "Opsidian Client UI ($themeLabel) - MC $Version"
+            if ($packFormat -ge 69) {
+              $mcmeta = ('{{"pack":{{"pack_format":{0},"min_format":{0},"max_format":{0},"description":"{1}"}}}}' -f $packFormat, $desc)
+            } else {
+              $mcmeta = ('{{"pack":{{"pack_format":{0},"description":"{1}"}}}}' -f $packFormat, $desc)
+            }
+
+            $nineSlice200 = '{"gui":{"scaling":{"type":"nine_slice","width":200,"height":20,"border":3}}}'
+            $nineSliceHandle = '{"gui":{"scaling":{"type":"nine_slice","width":8,"height":20,"border":2}}}'
+
+            if (Test-Path $packPath) {
+              Remove-Item -Force $packPath -ErrorAction SilentlyContinue
+            }
+
+            $zipStream = [System.IO.File]::Open($packPath, [System.IO.FileMode]::Create)
+            $archive = New-Object System.IO.Compression.ZipArchive($zipStream, [System.IO.Compression.ZipArchiveMode]::Create)
+            try {
+              Add-ZipTextEntry -Archive $archive -EntryPath "pack.mcmeta" -Text $mcmeta
+
+              # 1. pack.png (64x64 Opsidian gem icon)
+              $iconBmp = New-Object System.Drawing.Bitmap(64, 64, [System.Drawing.Imaging.PixelFormat]::Format32bppArgb)
+              $ig = [System.Drawing.Graphics]::FromImage($iconBmp)
+              try {
+                $ig.Clear([System.Drawing.Color]::FromArgb(255, $bgR, $bgG, $bgB))
+                $grad = New-Object System.Drawing.Drawing2D.LinearGradientBrush(
+                  (New-Object System.Drawing.Point(8, 8)),
+                  (New-Object System.Drawing.Point(56, 56)),
+                  $cAccent,
+                  $cSec
+                )
+                $pts = @(
+                  (New-Object System.Drawing.Point(32, 8)),
+                  (New-Object System.Drawing.Point(54, 21)),
+                  (New-Object System.Drawing.Point(54, 43)),
+                  (New-Object System.Drawing.Point(32, 56)),
+                  (New-Object System.Drawing.Point(10, 43)),
+                  (New-Object System.Drawing.Point(10, 21))
+                )
+                $ig.FillPolygon($grad, $pts)
+                $innerBrush = New-Object System.Drawing.SolidBrush([System.Drawing.Color]::FromArgb(180, $bgR, $bgG, $bgB))
+                $innerPts = @(
+                  (New-Object System.Drawing.Point(32, 18)),
+                  (New-Object System.Drawing.Point(45, 26)),
+                  (New-Object System.Drawing.Point(45, 38)),
+                  (New-Object System.Drawing.Point(32, 46)),
+                  (New-Object System.Drawing.Point(19, 38)),
+                  (New-Object System.Drawing.Point(19, 26))
+                )
+                $ig.FillPolygon($innerBrush, $innerPts)
+                $borderPen = New-Object System.Drawing.Pen($cAccent, 2)
+                $ig.DrawPolygon($borderPen, $pts)
+                $grad.Dispose(); $innerBrush.Dispose(); $borderPen.Dispose()
+              } finally {
+                $ig.Dispose()
+              }
+              Add-ZipBitmapEntry -Archive $archive -EntryPath "pack.png" -Bitmap $iconBmp
+              $iconBmp.Dispose()
+
+              # 2. Modern 1.20.2+ GUI widget & HUD sprites
+              $btnNormal = New-SolidPanelBitmap -W 200 -H 20 -BgColor $cBg -BorderColor $cBorder -TopHighlight $cAccentDim
+              $btnHover  = New-SolidPanelBitmap -W 200 -H 20 -BgColor $cBgHover -BorderColor $cAccent -TopHighlight $cAccentHi
+              $btnDis    = New-SolidPanelBitmap -W 200 -H 20 -BgColor $cBgDis -BorderColor $cBorderDis -TopHighlight $cBorderDis
+              $sliderBg  = New-SolidPanelBitmap -W 200 -H 20 -BgColor $cBgDis -BorderColor $cBorder -TopHighlight $cBorderDis
+              $sliderHnd = New-SolidPanelBitmap -W 8 -H 20 -BgColor $cBgHover -BorderColor $cAccent -TopHighlight $cAccent
+              $sliderHndHi = New-SolidPanelBitmap -W 8 -H 20 -BgColor $cAccent -BorderColor $cSec -TopHighlight ([System.Drawing.Color]::White)
+
+              Add-ZipBitmapEntry -Archive $archive -EntryPath "assets/minecraft/textures/gui/sprites/widget/button.png" -Bitmap $btnNormal
+              Add-ZipTextEntry   -Archive $archive -EntryPath "assets/minecraft/textures/gui/sprites/widget/button.png.mcmeta" -Text $nineSlice200
+              Add-ZipBitmapEntry -Archive $archive -EntryPath "assets/minecraft/textures/gui/sprites/widget/button_highlighted.png" -Bitmap $btnHover
+              Add-ZipTextEntry   -Archive $archive -EntryPath "assets/minecraft/textures/gui/sprites/widget/button_highlighted.png.mcmeta" -Text $nineSlice200
+              Add-ZipBitmapEntry -Archive $archive -EntryPath "assets/minecraft/textures/gui/sprites/widget/button_disabled.png" -Bitmap $btnDis
+              Add-ZipTextEntry   -Archive $archive -EntryPath "assets/minecraft/textures/gui/sprites/widget/button_disabled.png.mcmeta" -Text $nineSlice200
+              Add-ZipBitmapEntry -Archive $archive -EntryPath "assets/minecraft/textures/gui/sprites/widget/slider.png" -Bitmap $sliderBg
+              Add-ZipTextEntry   -Archive $archive -EntryPath "assets/minecraft/textures/gui/sprites/widget/slider.png.mcmeta" -Text $nineSlice200
+              Add-ZipBitmapEntry -Archive $archive -EntryPath "assets/minecraft/textures/gui/sprites/widget/slider_handle.png" -Bitmap $sliderHnd
+              Add-ZipTextEntry   -Archive $archive -EntryPath "assets/minecraft/textures/gui/sprites/widget/slider_handle.png.mcmeta" -Text $nineSliceHandle
+              Add-ZipBitmapEntry -Archive $archive -EntryPath "assets/minecraft/textures/gui/sprites/widget/slider_handle_highlighted.png" -Bitmap $sliderHndHi
+              Add-ZipTextEntry   -Archive $archive -EntryPath "assets/minecraft/textures/gui/sprites/widget/slider_handle_highlighted.png.mcmeta" -Text $nineSliceHandle
+
+              # Hotbar (182x22)
+              $hotbarBmp = New-Object System.Drawing.Bitmap(182, 22, [System.Drawing.Imaging.PixelFormat]::Format32bppArgb)
+              $hg = [System.Drawing.Graphics]::FromImage($hotbarBmp)
+              try {
+                $hg.Clear([System.Drawing.Color]::Transparent)
+                $hBg = New-Object System.Drawing.SolidBrush([System.Drawing.Color]::FromArgb(196, $bgR, $bgG, $bgB))
+                $hBorder = New-Object System.Drawing.Pen($cBorder, 1)
+                $hDiv = New-Object System.Drawing.Pen([System.Drawing.Color]::FromArgb(110, 62, 82, 102), 1)
+                $hg.FillRectangle($hBg, 0, 0, 182, 22)
+                $hg.DrawRectangle($hBorder, 0, 0, 181, 21)
+                for ($s = 1; $s -lt 9; $s++) {
+                  $x = $s * 20
+                  $hg.DrawLine($hDiv, $x, 2, $x, 19)
+                }
+                $hBg.Dispose(); $hBorder.Dispose(); $hDiv.Dispose()
+              } finally {
+                $hg.Dispose()
+              }
+              Add-ZipBitmapEntry -Archive $archive -EntryPath "assets/minecraft/textures/gui/sprites/hud/hotbar.png" -Bitmap $hotbarBmp
+
+              # Hotbar selection (24x23)
+              $selBmp = New-Object System.Drawing.Bitmap(24, 23, [System.Drawing.Imaging.PixelFormat]::Format32bppArgb)
+              $sg = [System.Drawing.Graphics]::FromImage($selBmp)
+              try {
+                $sg.Clear([System.Drawing.Color]::Transparent)
+                $sFill = New-Object System.Drawing.SolidBrush([System.Drawing.Color]::FromArgb(46, $accentR, $accentG, $accentB))
+                $sPen = New-Object System.Drawing.Pen($cAccent, 2)
+                $sg.FillRectangle($sFill, 2, 2, 20, 19)
+                $sg.DrawRectangle($sPen, 1, 1, 21, 20)
+                $sFill.Dispose(); $sPen.Dispose()
+              } finally {
+                $sg.Dispose()
+              }
+              Add-ZipBitmapEntry -Archive $archive -EntryPath "assets/minecraft/textures/gui/sprites/hud/hotbar_selection.png" -Bitmap $selBmp
+
+              # Clean accent crosshair when crosshair module is enabled
+              if ($ActiveModules -and ($ActiveModules -contains 'crosshair')) {
+                $xhBmp = New-Object System.Drawing.Bitmap(15, 15, [System.Drawing.Imaging.PixelFormat]::Format32bppArgb)
+                $xg = [System.Drawing.Graphics]::FromImage($xhBmp)
+                try {
+                  $xg.Clear([System.Drawing.Color]::Transparent)
+                  $xp = New-Object System.Drawing.Pen($cAccent, 1)
+                  $xg.DrawLine($xp, 7, 2, 7, 5)
+                  $xg.DrawLine($xp, 7, 9, 7, 12)
+                  $xg.DrawLine($xp, 2, 7, 5, 7)
+                  $xg.DrawLine($xp, 9, 7, 12, 7)
+                  $xhBmp.SetPixel(7, 7, [System.Drawing.Color]::White)
+                  $xp.Dispose()
+                } finally {
+                  $xg.Dispose()
+                }
+                Add-ZipBitmapEntry -Archive $archive -EntryPath "assets/minecraft/textures/gui/sprites/hud/crosshair.png" -Bitmap $xhBmp
+                $xhBmp.Dispose()
+              }
+
+              # 3. Legacy widgets.png for MC < 1.20.2
+              if ($packFormat -lt 18) {
+                $wBmp = New-Object System.Drawing.Bitmap(256, 256, [System.Drawing.Imaging.PixelFormat]::Format32bppArgb)
+                $wg = [System.Drawing.Graphics]::FromImage($wBmp)
+                try {
+                  $wg.Clear([System.Drawing.Color]::Transparent)
+                  $wg.DrawImageUnscaled($hotbarBmp, 0, 0)
+                  $wg.DrawImageUnscaled($selBmp, 0, 22)
+                  $wg.DrawImageUnscaled($btnDis, 0, 46)
+                  $wg.DrawImageUnscaled($btnNormal, 0, 66)
+                  $wg.DrawImageUnscaled($btnHover, 0, 86)
+                } finally {
+                  $wg.Dispose()
+                }
+                Add-ZipBitmapEntry -Archive $archive -EntryPath "assets/minecraft/textures/gui/widgets.png" -Bitmap $wBmp
+                $wBmp.Dispose()
+              }
+
+              $btnNormal.Dispose(); $btnHover.Dispose(); $btnDis.Dispose()
+              $sliderBg.Dispose(); $sliderHnd.Dispose(); $sliderHndHi.Dispose()
+              $hotbarBmp.Dispose(); $selBmp.Dispose()
+
+              # 4. Dark ambient title screen panorama (6 small faces matching launcher lobby)
+              $panoBmp = New-Object System.Drawing.Bitmap(128, 128, [System.Drawing.Imaging.PixelFormat]::Format32bppArgb)
+              $pg = [System.Drawing.Graphics]::FromImage($panoBmp)
+              try {
+                $pGrad = New-Object System.Drawing.Drawing2D.LinearGradientBrush(
+                  (New-Object System.Drawing.Point(0, 0)),
+                  (New-Object System.Drawing.Point(128, 128)),
+                  [System.Drawing.Color]::FromArgb(255, $bgR, $bgG, $bgB),
+                  [System.Drawing.Color]::FromArgb(255, [Math]::Min(255, $bgR + [int]($accentR * 0.14)), [Math]::Min(255, $bgG + [int]($accentG * 0.14)), [Math]::Min(255, $bgB + [int]($accentB * 0.14)))
+                )
+                $pg.FillRectangle($pGrad, 0, 0, 128, 128)
+                $gridPen = New-Object System.Drawing.Pen([System.Drawing.Color]::FromArgb(18, $accentR, $accentG, $accentB), 1)
+                for ($gx = 0; $gx -le 128; $gx += 16) {
+                  $pg.DrawLine($gridPen, $gx, 0, $gx, 128)
+                  $pg.DrawLine($gridPen, 0, $gx, 128, $gx)
+                }
+                $pGrad.Dispose(); $gridPen.Dispose()
+              } finally {
+                $pg.Dispose()
+              }
+              for ($f = 0; $f -lt 6; $f++) {
+                Add-ZipBitmapEntry -Archive $archive -EntryPath ("assets/minecraft/textures/gui/title/background/panorama_{0}.png" -f $f) -Bitmap $panoBmp
+              }
+              $panoBmp.Dispose()
+
+              # 5. Title edition badge ("OPSIDIAN CLIENT") for MC 1.13+
+              if ($packFormat -ge 4) {
+                $edBmp = New-Object System.Drawing.Bitmap(256, 32, [System.Drawing.Imaging.PixelFormat]::Format32bppArgb)
+                $eg = [System.Drawing.Graphics]::FromImage($edBmp)
+                try {
+                  $eg.Clear([System.Drawing.Color]::Transparent)
+                  $eg.SmoothingMode = [System.Drawing.Drawing2D.SmoothingMode]::AntiAlias
+                  $eg.TextRenderingHint = [System.Drawing.Text.TextRenderingHint]::AntiAliasGridFit
+                  $pillBrush = New-Object System.Drawing.SolidBrush([System.Drawing.Color]::FromArgb(220, $bgR, $bgG, $bgB))
+                  $pillPen = New-Object System.Drawing.Pen($cAccent, 1)
+                  $eg.FillRectangle($pillBrush, 24, 3, 208, 24)
+                  $eg.DrawRectangle($pillPen, 24, 3, 208, 24)
+                  $font = New-Object System.Drawing.Font("Segoe UI", 11, [System.Drawing.FontStyle]::Bold)
+                  $txtBrush = New-Object System.Drawing.SolidBrush($cAccent)
+                  $sf = New-Object System.Drawing.StringFormat
+                  $sf.Alignment = [System.Drawing.StringAlignment]::Center
+                  $sf.LineAlignment = [System.Drawing.StringAlignment]::Center
+                  $eg.DrawString("OPSIDIAN CLIENT", $font, $txtBrush, (New-Object System.Drawing.RectangleF(24, 3, 208, 24)), $sf)
+                  $pillBrush.Dispose(); $pillPen.Dispose(); $font.Dispose(); $txtBrush.Dispose(); $sf.Dispose()
+                } finally {
+                  $eg.Dispose()
+                }
+                Add-ZipBitmapEntry -Archive $archive -EntryPath "assets/minecraft/textures/gui/title/edition.png" -Bitmap $edBmp
+                $edBmp.Dispose()
+              }
+
+              # 6. Dark menu background tile for Options/Multiplayer/Singleplayer lists
+              $bgTile = New-Object System.Drawing.Bitmap(16, 16, [System.Drawing.Imaging.PixelFormat]::Format32bppArgb)
+              $bgGfx = [System.Drawing.Graphics]::FromImage($bgTile)
+              try {
+                $bgGfx.Clear([System.Drawing.Color]::FromArgb(255, $bgR, $bgG, $bgB))
+                $dotBrush = New-Object System.Drawing.SolidBrush([System.Drawing.Color]::FromArgb(28, $accentR, $accentG, $accentB))
+                $bgGfx.FillRectangle($dotBrush, 0, 0, 1, 1)
+                $bgGfx.FillRectangle($dotBrush, 8, 8, 1, 1)
+                $dotBrush.Dispose()
+              } finally {
+                $bgGfx.Dispose()
+              }
+              Add-ZipBitmapEntry -Archive $archive -EntryPath "assets/minecraft/textures/gui/options_background.png" -Bitmap $bgTile
+              Add-ZipBitmapEntry -Archive $archive -EntryPath "assets/minecraft/textures/gui/menu_background.png" -Bitmap $bgTile
+              Add-ZipBitmapEntry -Archive $archive -EntryPath "assets/minecraft/textures/gui/menu_list_background.png" -Bitmap $bgTile
+              $bgTile.Dispose()
+
+              # 7. Opsidian splash texts
+              $splashes = @(
+                "Opsidian Client!",
+                "Powered by Opsidian!",
+                "PvP HUD Ready!",
+                "FPS Boost Enabled!",
+                "$themeLabel Theme!",
+                "Clean Vanilla UI!"
+              ) -join "`n"
+              Add-ZipTextEntry -Archive $archive -EntryPath "assets/minecraft/texts/splashes.txt" -Text $splashes
+            } finally {
+              $archive.Dispose()
+              $zipStream.Dispose()
+            }
+
+            # 8. Enable the Opsidian UI pack inside profile options.txt (keeping any user packs)
+            $optionsPath = Join-Path $ProfileDir "options.txt"
+            $packEntry = if ($packFormat -le 3) { '"' + $packFileName + '"' } else { '"file/' + $packFileName + '"' }
+            $lines = @()
+            $foundRp = $false
+            if (Test-Path $optionsPath) {
+              $existing = Get-Content -Path $optionsPath -Encoding UTF8 -ErrorAction SilentlyContinue
+              foreach ($line in $existing) {
+                if ($line -match '^resourcePacks:\[(.*)\]$') {
+                  $foundRp = $true
+                  $inner = $Matches[1].Trim()
+                  $kept = @()
+                  if ($inner) {
+                    foreach ($part in ($inner -split ',')) {
+                      $pTrim = $part.Trim()
+                      if (-Not $pTrim) { continue }
+                      if ($pTrim -match 'opsidian-ui-') { continue }
+                      $kept += $pTrim
+                    }
+                  }
+                  if ($packFormat -ge 4 -and -Not ($kept -contains '"vanilla"')) { $kept = @('"vanilla"') + $kept }
+                  $kept += $packEntry
+                  $lines += ("resourcePacks:[" + ($kept -join ",") + "]")
+                } else {
+                  $lines += $line
+                }
+              }
+            }
+            if (-Not $foundRp) {
+              if ($packFormat -le 3) {
+                $lines += ('resourcePacks:[' + $packEntry + ']')
+              } else {
+                $lines += ('resourcePacks:["vanilla",' + $packEntry + ']')
+              }
+            }
+            Write-Utf8NoBom -Path $optionsPath -Content ($lines -join "`n")
+            return $packFileName
+          }
+
+          function Sync-OpsidianHudModules {
+            param(
+              [string]$ClientDir,
+              [string]$ModsDir,
+              [string]$ConfigDir,
+              [string]$Version,
+              [string]$Loader,
+              [string]$Theme,
+              [string[]]$ActiveModules,
+              [string[]]$HudSlugs,
+              $ModuleConfigs,
+              [bool]$LowRamMode,
+              [bool]$SkipUnsafeTitleMods
+            )
+            if (-Not (Test-Path $ConfigDir)) {
+              New-Item -ItemType Directory -Force -Path $ConfigDir | Out-Null
+            }
+            $hudJson = [ordered]@{
+              client = "Opsidian Client"
+              version = $Version
+              loader = $Loader
+              mcUiTheme = $Theme
+              activeModules = $ActiveModules
+              modules = $ModuleConfigs
+              updatedAt = (Get-Date).ToUniversalTime().ToString("o")
+            }
+            $hudCfgPath = Join-Path $ConfigDir "opsidian-client-hud.json"
+            Write-Utf8NoBom -Path $hudCfgPath -Content ($hudJson | ConvertTo-Json -Depth 6)
+
+            $addedCount = 0
+            if ($Loader -eq 'vanilla' -or -Not $HudSlugs -or $HudSlugs.Count -eq 0) {
+              return $addedCount
+            }
+
+            $existingFiles = @()
+            if (Test-Path $ModsDir) {
+              $existingFiles = @(Get-ChildItem -Path $ModsDir -Filter "*.jar" -ErrorAction SilentlyContinue | ForEach-Object { $_.Name.ToLowerInvariant() })
+            }
+
+            $encodedVer = [System.Uri]::EscapeDataString(('["' + $Version + '"]'))
+            $encodedLoader = [System.Uri]::EscapeDataString(('["' + $Loader + '"]'))
+            $blockedOnLow = @('simple-hud-enhanced')
+            foreach ($slug in $HudSlugs) {
+              $sLow = ([string]$slug).Trim().ToLowerInvariant()
+              if (-Not $sLow) { continue }
+              if ($SkipUnsafeTitleMods -and ($sLow -eq 'immediatelyfast' -or $sLow -eq 'rrls' -or $sLow -eq 'iris')) {
+                continue
+              }
+              if ($LowRamMode -and ($blockedOnLow -contains $sLow) -and $addedCount -ge 3) {
+                continue
+              }
+              $already = $false
+              foreach ($ef in $existingFiles) {
+                if ($ef.Contains($sLow.Replace('-', '')) -or $ef.Contains($sLow)) {
+                  $already = $true
+                  break
+                }
+              }
+              if ($already) { continue }
+              try {
+                $url = "https://api.modrinth.com/v2/project/$sLow/version?game_versions=$encodedVer&loaders=$encodedLoader"
+                $verText = Get-JsonText -Url $url
+                $verList = $verText | ConvertFrom-Json
+                if ($verList -and $verList.Count -gt 0) {
+                  $bestVer = $verList[0]
+                  if ($bestVer.files -and $bestVer.files.Count -gt 0) {
+                    $fileObj = $bestVer.files | Where-Object { $_.primary } | Select-Object -First 1
+                    if (-Not $fileObj) { $fileObj = $bestVer.files[0] }
+                    $fn = [string]$fileObj.filename
+                    $dlUrl = [string]$fileObj.url
+                    if ($fn -and $dlUrl -and $fn.ToLowerInvariant().EndsWith('.jar')) {
+                      $dest = Join-Path $ModsDir $fn
+                      if (Download-File -Url $dlUrl -OutPath $dest -MinSize 100) {
+                        $addedCount++
+                        $existingFiles += $fn.ToLowerInvariant()
+                      }
+                    }
+                  }
+                }
+              } catch {}
+            }
+            return $addedCount
+          }
+
           $cfgRaw = [System.IO.File]::ReadAllText($ConfigPath, [System.Text.Encoding]::UTF8)
           $cfg = $cfgRaw | ConvertFrom-Json
 
           $clientDir = $cfg.clientDir
+          $profileDir = if ($cfg.profileDir) { [string]$cfg.profileDir } else { $clientDir }
+          $profileKey = if ($cfg.profileKey) { [string]$cfg.profileKey } else { "default" }
           $version = [string]$cfg.version
           $loader = ([string]$cfg.loader).ToLowerInvariant()
+          $mcMinor = 21
+          if ($version -match '^1\.(\d+)') { $mcMinor = [int]$Matches[1] }
+          if ($mcMinor -lt 14 -and ($loader -eq "fabric" -or $loader -eq "quilt")) {
+            $loader = "vanilla"
+          }
           $ramMb = [int]$cfg.ramMb
           $lowRamMode = ($ramMb -le 2560)
           $autoClean = [bool]$cfg.autoCleanMods
@@ -339,9 +847,15 @@ jobs:
           $assetsDir = Join-Path $clientDir "assets"
           $indexesDir = Join-Path $assetsDir "indexes"
           $objectsDir = Join-Path $assetsDir "objects"
-          $modsDir = Join-Path $clientDir "mods"
 
-          foreach ($d in @($versionDir, $nativesDir, $libsDir, $indexesDir, $objectsDir, $modsDir)) {
+          # Isolated per-version / per-profile game directories
+          $modsDir = Join-Path $profileDir "mods"
+          $configDir = Join-Path $profileDir "config"
+          $rpDir = Join-Path $profileDir "resourcepacks"
+          $logsDir = Join-Path $profileDir "logs"
+          $savesDir = Join-Path $profileDir "saves"
+
+          foreach ($d in @($versionDir, $nativesDir, $libsDir, $indexesDir, $objectsDir, $profileDir, $modsDir, $configDir, $rpDir, $logsDir, $savesDir)) {
             if (-Not (Test-Path $d)) { New-Item -ItemType Directory -Force -Path $d | Out-Null }
           }
 
@@ -559,8 +1073,8 @@ jobs:
             }
           }
 
-          # 6. Mods cleanup & download (auto-fix outdated 1.21.4 mods on 1.21.11 + legacy Intel HD 4000 + 2GB RAM mode)
-          Emit-Progress "loader" 82 "Syncing mods into .opsidian-client/mods..."
+          # 6. Mods cleanup & download (isolated per profile + auto-fix outdated 1.21.4 mods on 1.21.11 + legacy Intel HD 4000 + 2GB RAM mode)
+          Emit-Progress "loader" 82 "Syncing mods into .opsidian-client/profiles/$profileKey/mods..."
           $heavyKeywords = @('c2me', 'vmp', 'distanthorizons', 'distant-horizons', 'journeymap')
           $isMc12110Plus = ($version -match '^1\.21\.1\d')
           $isLegacyIntelGpu = $false
@@ -646,11 +1160,23 @@ jobs:
             }
           }
 
-          # 7. Tune options.txt and Sodium config for 2GB RAM / legacy Intel HD Graphics PCs
+          # 7. Tune options.txt, Sodium config, Opsidian UI Resource Pack & per-version HUD modules
+          $mcUiTheme = if ($cfg.mcUiTheme) { [string]$cfg.mcUiTheme } else { "obsidian_emerald" }
+          $activeModsList = @()
+          if ($cfg.activeModules) { $activeModsList = @($cfg.activeModules | ForEach-Object { [string]$_ }) }
+          $hudSlugsList = @()
+          if ($cfg.hudModSlugs) { $hudSlugsList = @($cfg.hudModSlugs | ForEach-Object { [string]$_ }) }
+
           if ($lowRamMode -or $isLegacyIntelGpu) {
-            Apply-LowRamOptions -OptionsPath (Join-Path $clientDir "options.txt") -IsLegacyGpu $isLegacyIntelGpu
-            Apply-LegacyGpuSafeConfigs -ConfigDir (Join-Path $clientDir "config")
+            Apply-LowRamOptions -OptionsPath (Join-Path $profileDir "options.txt") -IsLegacyGpu $isLegacyIntelGpu
+            Apply-LegacyGpuSafeConfigs -ConfigDir $configDir
           }
+
+          Emit-Progress "loader" 86 "Applying Opsidian UI theme ($mcUiTheme) for Minecraft $version..."
+          $uiPackName = Install-OpsidianUiPack -ProfileDir $profileDir -Version $version -Theme $mcUiTheme -ActiveModules $activeModsList
+
+          Emit-Progress "loader" 88 "Syncing Opsidian HUD modules for Minecraft $version..."
+          $hudModsAdded = Sync-OpsidianHudModules -ClientDir $clientDir -ModsDir $modsDir -ConfigDir $configDir -Version $version -Loader $loader -Theme $mcUiTheme -ActiveModules $activeModsList -HudSlugs $hudSlugsList -ModuleConfigs $cfg.moduleConfigs -LowRamMode $lowRamMode -SkipUnsafeTitleMods $isLegacyIntelGpu
 
           # 8. Write final classpath file (libraries + client jar)
           $cpEntries = New-Object System.Collections.Generic.List[string]
@@ -669,6 +1195,8 @@ jobs:
             downloadedMods = $downloadedMods
             skippedMods = $skippedMods
             lowRamMode = $lowRamMode
+            uiPackName = $uiPackName
+            hudModsAdded = $hudModsAdded
           }
           $resultFile = Join-Path $clientDir "opsidian-launch-result.json"
           Write-Utf8NoBom -Path $resultFile -Content ($result | ConvertTo-Json -Depth 5)
@@ -692,6 +1220,7 @@ jobs:
           const BOOTSTRAP_PS1: &str = include_str!("../opsidian-bootstrap.ps1");
           static LAUNCH_CANCELLED: AtomicBool = AtomicBool::new(false);
           static ACTIVE_PID: AtomicU32 = AtomicU32::new(0);
+          static GAME_PID: AtomicU32 = AtomicU32::new(0);
 
           fn kill_pid_tree(pid: u32) {
               if pid == 0 {
@@ -708,7 +1237,16 @@ jobs:
               LAUNCH_CANCELLED.store(true, Ordering::SeqCst);
               let pid = ACTIVE_PID.swap(0, Ordering::SeqCst);
               kill_pid_tree(pid);
+              let game_pid = GAME_PID.swap(0, Ordering::SeqCst);
+              if game_pid != 0 && game_pid != pid {
+                  kill_pid_tree(game_pid);
+              }
               Ok("Đã hủy khởi chạy game.".to_string())
+          }
+
+          #[tauri::command]
+          fn is_game_running() -> bool {
+              GAME_PID.load(Ordering::SeqCst) != 0
           }
 
           fn get_client_dir(custom_dir: Option<&str>) -> PathBuf {
@@ -1008,9 +1546,44 @@ jobs:
                   .map_err(|e| format!("Lỗi luồng tải Java: {}", e))?
           }
 
+          fn sanitize_profile_key(raw: Option<&str>, version: &str, loader: &str) -> String {
+              let fallback = format!("{}-{}", version.trim(), loader.trim().to_lowercase());
+              let candidate = raw.map(|s| s.trim()).filter(|s| !s.is_empty()).unwrap_or(&fallback);
+              let mut out = String::with_capacity(candidate.len());
+              for ch in candidate.chars() {
+                  if ch.is_ascii_alphanumeric() || ch == '.' || ch == '-' || ch == '_' {
+                      out.push(ch.to_ascii_lowercase());
+                  } else if ch == ' ' {
+                      out.push('-');
+                  }
+              }
+              let cleaned = out.replace("..", "").trim_matches(|c| c == '.' || c == '-' || c == '_').to_string();
+              let safe = if cleaned.is_empty() { "default".to_string() } else { cleaned };
+              safe.chars().take(64).collect()
+          }
+
+          fn java_matches_target(found_major: u32, req_java: u32) -> bool {
+              if req_java <= 8 {
+                  return found_major == 8;
+              }
+              if req_java == 17 {
+                  return found_major == 17;
+              }
+              if req_java == 21 {
+                  return found_major == 21 || found_major == 25;
+              }
+              found_major >= 25 || found_major == 21
+          }
+
           #[tauri::command]
-          fn open_minecraft_dir(dir: Option<String>) -> Result<String, String> {
-              let path = get_client_dir(dir.as_deref());
+          fn open_minecraft_dir(dir: Option<String>, profile_key: Option<String>) -> Result<String, String> {
+              let client_dir = get_client_dir(dir.as_deref());
+              let path = if let Some(pk) = profile_key.as_deref().filter(|s| !s.trim().is_empty()) {
+                  let safe = sanitize_profile_key(Some(pk), "default", "vanilla");
+                  client_dir.join("profiles").join(safe)
+              } else {
+                  client_dir
+              };
               let _ = fs::create_dir_all(&path);
               Command::new("explorer")
                   .arg(&path)
@@ -1020,8 +1593,8 @@ jobs:
           }
 
           #[tauri::command]
-          fn open_client_dir(dir: Option<String>) -> Result<String, String> {
-              open_minecraft_dir(dir)
+          fn open_client_dir(dir: Option<String>, profile_key: Option<String>) -> Result<String, String> {
+              open_minecraft_dir(dir, profile_key)
           }
 
           #[tauri::command]
@@ -1047,9 +1620,6 @@ jobs:
           fn launch_minecraft_sync(app: &tauri::AppHandle, payload: Value) -> Result<String, String> {
               let raw_game_dir = payload.get("gameDir").and_then(|v| v.as_str());
               let client_dir = get_client_dir(raw_game_dir);
-              let logs_dir = client_dir.join("logs");
-              let _ = fs::create_dir_all(&client_dir);
-              let _ = fs::create_dir_all(&logs_dir);
 
               let version = payload
                   .get("version")
@@ -1058,11 +1628,36 @@ jobs:
                   .unwrap_or("1.21.11")
                   .to_string();
 
-              let loader = payload
+              let mut loader = payload
                   .get("loader")
                   .and_then(|v| v.as_str())
                   .unwrap_or("fabric")
                   .to_lowercase();
+
+              if let Some(rest) = version.trim().strip_prefix("1.") {
+                  if let Ok(minor) = rest.split('.').next().unwrap_or("21").parse::<u32>() {
+                      if minor < 14 && (loader == "fabric" || loader == "quilt") {
+                          loader = "vanilla".to_string();
+                      }
+                  }
+              }
+
+              let raw_profile_key = payload.get("profileKey").and_then(|v| v.as_str());
+              let profile_key = sanitize_profile_key(raw_profile_key, &version, &loader);
+              let profile_dir = client_dir.join("profiles").join(&profile_key);
+              let logs_dir = profile_dir.join("logs");
+
+              for d in [
+                  client_dir.clone(),
+                  profile_dir.clone(),
+                  logs_dir.clone(),
+                  profile_dir.join("mods"),
+                  profile_dir.join("config"),
+                  profile_dir.join("resourcepacks"),
+                  profile_dir.join("saves"),
+              ] {
+                  let _ = fs::create_dir_all(&d);
+              }
 
               let ram_mb = read_ram_mb(&payload);
               let min_ram_mb = read_min_ram_mb(&payload, ram_mb);
@@ -1070,13 +1665,18 @@ jobs:
               let auto_clean_mods = payload.get("autoCleanMods").and_then(|v| v.as_bool()).unwrap_or(true);
               let mods_array = payload.get("mods").and_then(|v| v.as_array());
 
-              // 1. Resolve or auto-install suitable Java runtime
-              emit_progress(app, "runtime", 8, "Đang kiểm tra phiên bản Java trên máy...");
+              // 1. Resolve or auto-install matching Java runtime (8 / 17 / 21 / 25)
               let req_java = payload
                   .get("requiredJavaVersion")
                   .and_then(|v| v.as_u64())
                   .map(|v| v as u32)
                   .unwrap_or_else(|| required_java_for_version(&version, mods_array));
+              emit_progress(
+                  app,
+                  "runtime",
+                  8,
+                  &format!("Đang kiểm tra Java {} cho Minecraft {} (hồ sơ {})...", req_java, version, profile_key),
+              );
 
               let mut java_path = payload
                   .get("javaPath")
@@ -1090,21 +1690,26 @@ jobs:
                   && java_path != "javaw"
                   && PathBuf::from(&java_path).exists();
 
-              if !explicit_exists {
+              let explicit_valid = if explicit_exists {
+                  let found_major = parse_java_major(&java_path);
+                  found_major == 0 || java_matches_target(found_major, req_java)
+              } else {
+                  false
+              };
+
+              if !explicit_valid {
+                  java_path.clear();
                   let detected = detect_java();
                   if let Some(best) = detected.iter().find(|p| *p != "javaw" && parse_java_major(p) == req_java) {
                       java_path = best.clone();
-                  } else if let Some(newer) = detected.iter().find(|p| *p != "javaw" && parse_java_major(p) >= req_java && req_java >= 17) {
-                      java_path = newer.clone();
-                  } else if let Some(any_real) = detected.iter().find(|p| *p != "javaw" && PathBuf::from(p).exists()) {
-                      let found_ver = parse_java_major(any_real);
-                      if found_ver >= req_java || (found_ver == 0 && req_java <= 21) {
-                          java_path = any_real.clone();
-                      } else {
-                          java_path.clear();
+                  } else if let Some(compat) = detected.iter().find(|p| {
+                      if *p == "javaw" {
+                          return false;
                       }
-                  } else {
-                      java_path.clear();
+                      let m = parse_java_major(p);
+                      m > 0 && java_matches_target(m, req_java)
+                  }) {
+                      java_path = compat.clone();
                   }
               }
 
@@ -1147,10 +1752,16 @@ jobs:
 
               let bootstrap_cfg = json!({
                   "clientDir": client_dir.to_string_lossy().to_string(),
+                  "profileDir": profile_dir.to_string_lossy().to_string(),
+                  "profileKey": profile_key,
                   "version": version,
                   "loader": loader,
                   "ramMb": ram_mb,
                   "autoCleanMods": auto_clean_mods,
+                  "mcUiTheme": payload.get("mcUiTheme").cloned().unwrap_or_else(|| json!("obsidian_emerald")),
+                  "activeModules": payload.get("activeModules").cloned().unwrap_or_else(|| json!([])),
+                  "hudModSlugs": payload.get("hudModSlugs").cloned().unwrap_or_else(|| json!([])),
+                  "moduleConfigs": payload.get("moduleConfigs").cloned().unwrap_or_else(|| json!([])),
                   "mods": payload.get("mods").cloned().unwrap_or_else(|| json!([]))
               });
               fs::write(
@@ -1335,6 +1946,16 @@ jobs:
                               if f.starts_with("-javaagent:authlib-injector.jar") && !client_dir.join("authlib-injector.jar").exists() {
                                   continue;
                               }
+                              // Guard Java 8 against modern Java 11+/17+/21+ flags
+                              if req_java <= 8
+                                  && (f == "-XX:+UseZGC"
+                                      || f == "-XX:+UseShenandoahGC"
+                                      || f == "--enable-preview"
+                                      || f.starts_with("--add-opens")
+                                      || f.starts_with("--add-exports"))
+                              {
+                                  continue;
+                              }
                               let is_gc = f == "-XX:+UseG1GC"
                                   || f == "-XX:+UseZGC"
                                   || f == "-XX:+UseShenandoahGC"
@@ -1396,7 +2017,7 @@ jobs:
                   .arg("--version")
                   .arg(launch_version_id)
                   .arg("--gameDir")
-                  .arg(&client_dir)
+                  .arg(&profile_dir)
                   .arg("--assetsDir")
                   .arg(&assets_dir)
                   .arg("--assetIndex")
@@ -1428,7 +2049,7 @@ jobs:
                   }
               }
 
-              cmd.current_dir(&client_dir).creation_flags(CREATE_NO_WINDOW);
+              cmd.current_dir(&profile_dir).creation_flags(CREATE_NO_WINDOW);
               if let Some(f) = stdout_log {
                   cmd.stdout(Stdio::from(f));
               }
@@ -1461,35 +2082,67 @@ jobs:
                           tail
                       };
                       return Err(format!(
-                          "Minecraft {} đã thoát ngay khi khởi động ({}).\nXem log tại: .opsidian-client/logs/opsidian-launch.log",
-                          version, reason
+                          "Minecraft {} đã thoát ngay khi khởi động ({}).\nXem log tại: .opsidian-client/profiles/{}/logs/opsidian-launch.log",
+                          version, reason, profile_key
                       ));
                   }
               }
               ACTIVE_PID.store(0, Ordering::SeqCst);
+              let live_pid = game_child.id();
+              GAME_PID.store(live_pid, Ordering::SeqCst);
+              let _ = app.emit(
+                  "game-state",
+                  json!({
+                      "state": "running",
+                      "version": version
+                  }),
+              );
 
-              // Background watcher: detect post-loading-screen crashes and notify the UI immediately
+              // Background watcher: keep live running state synced and notify UI on crash or exit
               let app_watch = app.clone();
               let watch_log_path = log_path.clone();
               let watch_version = version.to_string();
               thread::spawn(move || {
-                  if let Ok(status) = game_child.wait() {
-                      if LAUNCH_CANCELLED.load(Ordering::SeqCst) {
-                          return;
-                      }
-                      if !status.success() {
-                          let tail = tail_file(&watch_log_path, 25);
+                  let exit_code = match game_child.wait() {
+                      Ok(status) => {
+                          let code = status.code();
+                          let was_cancelled = LAUNCH_CANCELLED.load(Ordering::SeqCst);
+                          GAME_PID.store(0, Ordering::SeqCst);
                           let _ = app_watch.emit(
-                              "game-crashed",
+                              "game-state",
                               json!({
+                                  "state": "stopped",
                                   "version": watch_version,
-                                  "exitCode": status.code(),
-                                  "tail": tail,
-                                  "logPath": watch_log_path.to_string_lossy().to_string()
+                                  "exitCode": code
                               }),
                           );
+                          if !was_cancelled && !status.success() {
+                              let tail = tail_file(&watch_log_path, 25);
+                              let _ = app_watch.emit(
+                                  "game-crashed",
+                                  json!({
+                                      "version": watch_version,
+                                      "exitCode": code,
+                                      "tail": tail,
+                                      "logPath": watch_log_path.to_string_lossy().to_string()
+                                  }),
+                              );
+                          }
+                          code
                       }
-                  }
+                      Err(_) => {
+                          GAME_PID.store(0, Ordering::SeqCst);
+                          let _ = app_watch.emit(
+                              "game-state",
+                              json!({
+                                  "state": "stopped",
+                                  "version": watch_version
+                              }),
+                          );
+                          None
+                      }
+                  };
+                  let _ = exit_code;
               });
 
               emit_progress(app, "done", 100, "Minecraft đã khởi chạy thành công!");
@@ -1678,47 +2331,62 @@ jobs:
           }
 
           #[tauri::command]
-          fn read_latest_crash_log(game_dir: Option<String>) -> Result<Value, String> {
+          fn read_latest_crash_log(game_dir: Option<String>, profile_key: Option<String>) -> Result<Value, String> {
               let client_dir = get_client_dir(game_dir.as_deref());
+              let mut search_dirs: Vec<PathBuf> = Vec::new();
+              if let Some(pk) = profile_key.as_deref().filter(|s| !s.trim().is_empty()) {
+                  let safe = sanitize_profile_key(Some(pk), "default", "vanilla");
+                  let pdir = client_dir.join("profiles").join(safe);
+                  if pdir.is_dir() {
+                      search_dirs.push(pdir);
+                  }
+              }
+              search_dirs.push(client_dir.clone());
+
               let mut candidates: Vec<(PathBuf, &'static str, u64)> = Vec::new();
-
-              let crash_dir = client_dir.join("crash-reports");
-              if let Ok(entries) = fs::read_dir(&crash_dir) {
-                  for entry in entries.flatten() {
-                      let p = entry.path();
-                      if p.is_file() {
-                          let ext = p.extension().and_then(|s| s.to_str()).unwrap_or("").to_lowercase();
-                          if ext == "txt" || ext == "log" {
-                              let ts = file_modified_ms(&p);
-                              candidates.push((p, "crash-report", ts));
+              for base_dir in &search_dirs {
+                  let crash_dir = base_dir.join("crash-reports");
+                  if let Ok(entries) = fs::read_dir(&crash_dir) {
+                      for entry in entries.flatten() {
+                          let p = entry.path();
+                          if p.is_file() {
+                              let ext = p.extension().and_then(|s| s.to_str()).unwrap_or("").to_lowercase();
+                              if ext == "txt" || ext == "log" {
+                                  let ts = file_modified_ms(&p);
+                                  candidates.push((p, "crash-report", ts));
+                              }
                           }
                       }
                   }
-              }
 
-              if let Ok(entries) = fs::read_dir(&client_dir) {
-                  for entry in entries.flatten() {
-                      let p = entry.path();
-                      if p.is_file() {
-                          let name = p.file_name().and_then(|s| s.to_str()).unwrap_or("").to_lowercase();
-                          if name.starts_with("hs_err_pid") && name.ends_with(".log") {
-                              let ts = file_modified_ms(&p);
-                              candidates.push((p, "hs_err", ts));
+                  if let Ok(entries) = fs::read_dir(base_dir) {
+                      for entry in entries.flatten() {
+                          let p = entry.path();
+                          if p.is_file() {
+                              let name = p.file_name().and_then(|s| s.to_str()).unwrap_or("").to_lowercase();
+                              if name.starts_with("hs_err_pid") && name.ends_with(".log") {
+                                  let ts = file_modified_ms(&p);
+                                  candidates.push((p, "hs_err", ts));
+                              }
                           }
                       }
                   }
-              }
 
-              let latest_log = client_dir.join("logs").join("latest.log");
-              if latest_log.is_file() {
-                  let ts = file_modified_ms(&latest_log);
-                  candidates.push((latest_log, "latest.log", ts));
-              }
+                  let latest_log = base_dir.join("logs").join("latest.log");
+                  if latest_log.is_file() {
+                      let ts = file_modified_ms(&latest_log);
+                      candidates.push((latest_log, "latest.log", ts));
+                  }
 
-              let launch_log = client_dir.join("logs").join("opsidian-launch.log");
-              if launch_log.is_file() {
-                  let ts = file_modified_ms(&launch_log);
-                  candidates.push((launch_log, "opsidian-launch.log", ts));
+                  let launch_log = base_dir.join("logs").join("opsidian-launch.log");
+                  if launch_log.is_file() {
+                      let ts = file_modified_ms(&launch_log);
+                      candidates.push((launch_log, "opsidian-launch.log", ts));
+                  }
+
+                  if !candidates.is_empty() {
+                      break;
+                  }
               }
 
               if candidates.is_empty() {
@@ -1755,9 +2423,14 @@ jobs:
           }
 
           #[tauri::command]
-          fn delete_mod_jars(keywords: Vec<String>, game_dir: Option<String>) -> Result<Value, String> {
+          fn delete_mod_jars(keywords: Vec<String>, game_dir: Option<String>, profile_key: Option<String>) -> Result<Value, String> {
               let client_dir = get_client_dir(game_dir.as_deref());
-              let mods_dir = client_dir.join("mods");
+              let mods_dir = if let Some(pk) = profile_key.as_deref().filter(|s| !s.trim().is_empty()) {
+                  let safe = sanitize_profile_key(Some(pk), "default", "vanilla");
+                  client_dir.join("profiles").join(safe).join("mods")
+              } else {
+                  client_dir.join("mods")
+              };
               let needles: Vec<String> = keywords
                   .into_iter()
                   .map(|k| k.trim().to_lowercase())
@@ -1830,6 +2503,7 @@ jobs:
                       open_url,
                       launch_minecraft,
                       cancel_launch,
+                      is_game_running,
                       self_update_app,
                       read_latest_crash_log,
                       delete_mod_jars

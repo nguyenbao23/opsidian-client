@@ -21,6 +21,7 @@ import {
   isTauriRuntime,
   readLatestCrashLogViaTauri,
 } from '../lib/tauriBridge';
+import { getProfileKey } from '../lib/constants';
 
 interface CrashAnalyzerModalProps {
   open: boolean;
@@ -91,7 +92,8 @@ export function CrashAnalyzerModal({
       setNotice('');
       setConfirmingFixAll(false);
       try {
-        const res = await readLatestCrashLogViaTauri('.opsidian-client');
+        const profileKey = getProfileKey(activeInstance);
+        const res = await readLatestCrashLogViaTauri('.opsidian-client', profileKey);
         if (!res || !res.found || !res.content) {
           showNotice(
             res?.message ||
@@ -141,7 +143,7 @@ export function CrashAnalyzerModal({
         setLoadingLatest(false);
       }
     },
-    []
+    [activeInstance]
   );
 
   // Auto-fetch newest crash log once each time the modal opens in Tauri
@@ -234,7 +236,8 @@ export function CrashAnalyzerModal({
       let diskErr = '';
       if (isTauriRuntime()) {
         try {
-          const diskRes = await deleteModJarsViaTauri(item.modKeywords, '.opsidian-client');
+          const profileKey = getProfileKey(activeInstance);
+          const diskRes = await deleteModJarsViaTauri(item.modKeywords, '.opsidian-client', profileKey);
           if (diskRes?.deleted) deletedFromDisk = diskRes.deleted;
         } catch (err) {
           const msg = typeof err === 'string' ? err : err instanceof Error ? err.message : '';
@@ -326,7 +329,8 @@ export function CrashAnalyzerModal({
 
         if (isTauriRuntime()) {
           try {
-            const diskRes = await deleteModJarsViaTauri(uniqueRemoveKeywords, '.opsidian-client');
+            const profileKey = getProfileKey(activeInstance);
+            const diskRes = await deleteModJarsViaTauri(uniqueRemoveKeywords, '.opsidian-client', profileKey);
             if (diskRes?.deleted) deletedFiles = diskRes.deleted;
           } catch {
             diskMissingCmd = true;

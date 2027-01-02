@@ -1,8 +1,10 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
 import {
   Crosshair,
+  Download,
   Eye,
   Gauge,
+  Loader2,
   RotateCcw,
   Search,
   Settings2,
@@ -11,8 +13,15 @@ import {
   Swords,
   Zap,
 } from 'lucide-react';
-import type { ClientModule, ModuleCategory } from '../types';
+import type {
+  ClientModule,
+  InstalledMod,
+  MinecraftInstance,
+  ModLoader,
+  ModuleCategory,
+} from '../types';
 import { ASSETS, DEFAULT_MODULES, MODULE_PRESETS } from '../lib/constants';
+import { installHudModulesForInstance } from '../lib/hudModules';
 import {
   CrosshairDesigner,
   CrosshairGraphic,
@@ -24,10 +33,14 @@ import { SafeImage } from './SafeImage';
 
 interface ModulesViewProps {
   modules: ClientModule[];
+  activeInstance: MinecraftInstance;
   onToggleModule: (id: string) => void;
   onUpdateModule: (id: string, patch: Partial<ClientModule>) => void;
   onApplyPreset: (enabledIds: string[]) => void;
   onResetModules: () => void;
+  onSwitchLoader: (instanceId: string, nextLoader: Exclude<ModLoader, 'vanilla'>) => void;
+  onInstallMod: (instanceId: string, mod: InstalledMod) => void;
+  onShowToast?: (message: string) => void;
 }
 
 const CATEGORIES: Array<{ id: 'all' | ModuleCategory; label: string; icon: typeof Swords }> = [
@@ -136,18 +149,52 @@ function ArmorPieceIcon({ slot, material }: { slot: ArmorSlot; material: ArmorMa
 
 export function ModulesView({
   modules,
+  activeInstance,
   onToggleModule,
   onUpdateModule,
   onApplyPreset,
   onResetModules,
+  onSwitchLoader,
+  onInstallMod,
+  onShowToast,
 }: ModulesViewProps) {
   const [category, setCategory] = useState<'all' | ModuleCategory>('all');
   const [query, setQuery] = useState('');
   const [selectedId, setSelectedId] = useState<string | null>(null);
   const [showCrosshairEditor, setShowCrosshairEditor] = useState(false);
   const [capturingKeybind, setCapturingKeybind] = useState(false);
+  const [installingHud, setInstallingHud] = useState(false);
+  const [hudInstallText, setHudInstallText] = useState('');
   const [crosshair, setCrosshair] = useState<CrosshairConfig>(() => loadCrosshairConfig());
   const [armorMaterial, setArmorMaterial] = useState<ArmorMaterial>('netherite');
+
+  const handleInstallHudMods = async () => {
+    if (installingHud) return;
+    setInstallingHud(true);
+    setHudInstallText(`Đang tìm mod HUD cho MC ${activeInstance.mcVersion}...`);
+    try {
+      const res = await installHudModulesForInstance(activeInstance, modules, {
+        onSwitchLoader,
+        onInstallMod,
+        onProgress: (cur, total, title) => {
+          setHudInstallText(`(${cur}/${total}) ${title}...`);
+        },
+      });
+      const ready = res.added.length + res.skippedExisting.length;
+      const msg =
+        res.added.length > 0
+          ? `Đã cài ${res.added.length} mod HUD thật vào ${activeInstance.name} (MC ${res.mcVersion}) · tổng ${ready} sẵn sàng${res.switchedFromVanilla ? ' · đã chuyển Vanilla → Fabric' : ''}.`
+          : ready > 0
+            ? `Các mod HUD tương thích MC ${res.mcVersion} (${ready}) đều đã có trong hồ sơ.`
+            : `Chưa tìm thấy mod HUD nào khớp đúng MC ${res.mcVersion} trên Modrinth.`;
+      setHudInstallText(msg);
+      onShowToast?.(msg);
+    } catch {
+      setHudInstallText('Không thể kết nối Modrinth để cài mod HUD lúc này.');
+    } finally {
+      setInstallingHud(false);
+    }
+  };
   const [pressedKeys, setPressedKeys] = useState<Record<string, boolean>>({});
   const clickTimesRef = useRef<number[]>([]);
   const [liveCps, setLiveCps] = useState(0);
@@ -296,6 +343,21 @@ export function ModulesView({
 
           <button
             type="button"
+            disabled={installingHud}
+            onClick={() => void handleInstallHudMods()}
+            title={`Tự động cài mod HUD thật tương thích MC ${activeInstance.mcVersion} từ Modrinth`}
+            className="ops-cta-sheen inline-flex items-center gap-1.5 px-3.5 py-2 rounded-lg bg-emerald-500 hover:bg-emerald-400 disabled:opacity-60 text-xs font-semibold text-[#061510] transition-colors whitespace-nowrap"
+          >
+            {installingHud ? (
+              <Loader2 className="h-3.5 w-3.5 animate-spin" />
+            ) : (
+              <Download className="h-3.5 w-3.5" />
+            )}
+            <span>{installingHud ? 'Đang cài HUD...' : `Cài HUD (${activeInstance.mcVersion})`}</span>
+          </button>
+
+          <button
+            type="button"
             onClick={onResetModules}
             className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-lg border border-[#24303c] bg-[#0f1317] hover:bg-[#192029] text-xs font-medium text-[#c5d4d6] transition-colors whitespace-nowrap"
           >
@@ -304,6 +366,12 @@ export function ModulesView({
           </button>
         </div>
       </div>
+
+      {hudInstallText && (
+        <div className="rounded-lg border border-emerald-500/35 bg-emerald-500/10 px-4 py-2.5 text-xs text-emerald-200">
+          {hudInstallText}
+        </div>
+      )}
 
       {/* Live Interactive HUD Canvas Preview */}
       <div className="space-y-2.5">

@@ -46,6 +46,7 @@ interface InstancesViewProps {
   onOpenUpdater: (instanceId: string, tab?: 'mc' | 'client') => void;
   onNavigate: (view: NavView) => void;
   launchState: LaunchState;
+  isGameRunning?: boolean;
   onLaunchInstance: (instance: MinecraftInstance) => void;
   onCancelLaunch: () => void;
   onOpenMinecraftDir: () => void;
@@ -74,6 +75,7 @@ export function InstancesView({
   onOpenUpdater,
   onNavigate,
   launchState,
+  isGameRunning = false,
   onLaunchInstance,
   onCancelLaunch,
   onOpenMinecraftDir,
@@ -466,19 +468,30 @@ export function InstancesView({
                   {instance.name}
                 </button>
                 <div className="flex items-center gap-0.5 shrink-0">
-                  <button
-                    type="button"
-                    onClick={() => {
-                      onSelectInstance(instance.id);
-                      onLaunchInstance(instance);
-                    }}
-                    title={`Chơi ${instance.name}`}
-                    className="p-1 rounded-md text-emerald-400 hover:bg-emerald-500/15 transition-colors shrink-0"
-                  >
-                    <Play
-                      className={`h-3.5 w-3.5 ${isActive ? 'fill-emerald-400' : ''}`}
-                    />
-                  </button>
+                  {isGameRunning && isActive ? (
+                    <span
+                      title="Minecraft đang chạy trên máy của bạn"
+                      className="inline-flex items-center gap-1 px-1.5 py-0.5 rounded-md bg-emerald-500/20 border border-emerald-400/45 text-[10px] font-bold text-emerald-200 whitespace-nowrap shrink-0"
+                    >
+                      <span className="h-1.5 w-1.5 rounded-full bg-emerald-400 animate-pulse" />
+                      <span>ĐANG CHƠI</span>
+                    </span>
+                  ) : (
+                    <button
+                      type="button"
+                      disabled={isGameRunning}
+                      onClick={() => {
+                        onSelectInstance(instance.id);
+                        onLaunchInstance(instance);
+                      }}
+                      title={isGameRunning ? 'Minecraft đang chạy' : `Chơi ${instance.name}`}
+                      className="p-1 rounded-md text-emerald-400 hover:bg-emerald-500/15 disabled:opacity-35 transition-colors shrink-0"
+                    >
+                      <Play
+                        className={`h-3.5 w-3.5 ${isActive ? 'fill-emerald-400' : ''}`}
+                      />
+                    </button>
+                  )}
                   <button
                     type="button"
                     onClick={() => {
