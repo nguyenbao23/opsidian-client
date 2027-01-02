@@ -1,5 +1,5 @@
 import type { ClientModule, InstalledMod, MinecraftInstance, PlayerAccount } from '../types';
-import { getProfileKey, isLoaderSupportedForVersion } from './constants';
+import { getProfileKey, getVersionBgKey, isLoaderSupportedForVersion } from './constants';
 
 export interface TauriLaunchPayload {
   version: string;
@@ -26,14 +26,19 @@ export interface TauriLaunchPayload {
   }>;
   activeModules: string[];
   mcUiTheme?: string;
+  versionBgKey?: string;
+  menuKey?: string;
   hudModSlugs?: string[];
   moduleConfigs?: Array<{
     id: string;
     name: string;
+    category?: string;
     enabled: boolean;
     scale: number;
     accentColor: string;
     position: string;
+    xPct?: number;
+    yPct?: number;
     keybind?: string;
   }>;
   autoInstallJava?: boolean;
@@ -207,14 +212,19 @@ export function buildTauriLaunchPayload(
       })),
     activeModules: modules.filter((m) => m.enabled).map((m) => m.id),
     mcUiTheme: options?.mcUiTheme || 'obsidian_emerald',
+    versionBgKey: getVersionBgKey(instance.mcVersion),
+    menuKey: 'RSHIFT',
     hudModSlugs: options?.hudModSlugs || [],
     moduleConfigs: modules.map((m) => ({
       id: m.id,
       name: m.name,
+      category: m.category,
       enabled: m.enabled,
       scale: m.scale,
       accentColor: m.accentColor,
       position: m.position,
+      xPct: m.xPct,
+      yPct: m.yPct,
       keybind: m.keybind,
     })),
     autoInstallJava: options?.autoInstallJava ?? true,
@@ -522,9 +532,10 @@ export async function subscribeGameCrashed(
 }
 
 export interface GameStateEvent {
-  state: 'running' | 'stopped';
+  state: 'loading' | 'running' | 'stopped';
   version?: string;
   exitCode?: number | null;
+  windowReady?: boolean;
 }
 
 export async function subscribeGameState(

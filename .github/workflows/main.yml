@@ -45,12 +45,36 @@ jobs:
               -replace '"bun build"', '"bun run build"' | Set-Content src-tauri/tauri.conf.json
           }
 
-          # Ensure withGlobalTauri is enabled so window.__TAURI__ event listeners work reliably
+          # Ensure withGlobalTauri & bundled 3D Minecraft version backgrounds
           $confPath = "src-tauri/tauri.conf.json"
           $conf = Get-Content $confPath -Raw | ConvertFrom-Json
           if (-Not $conf.app) { $conf | Add-Member -NotePropertyName app -NotePropertyValue ([pscustomobject]@{}) }
           $conf.app | Add-Member -NotePropertyName withGlobalTauri -NotePropertyValue $true -Force
+          if (-Not $conf.bundle) { $conf | Add-Member -NotePropertyName bundle -NotePropertyValue ([pscustomobject]@{}) }
+          $conf.bundle | Add-Member -NotePropertyName resources -NotePropertyValue @("resources/**/*") -Force
           $conf | ConvertTo-Json -Depth 12 | Set-Content $confPath -Encoding UTF8
+
+          $bgDest = "src-tauri/resources/mc-backgrounds"
+          New-Item -ItemType Directory -Force -Path $bgDest | Out-Null
+          $bgMap = @{
+            "ver121.jpg"   = "src/assets/images/mc_ver_121_tricky_1798615605060.jpg"
+            "ver120.jpg"   = "src/assets/images/mc_ver_120_trails_1798615606326.jpg"
+            "ver119.jpg"   = "src/assets/images/mc_ver_119_wild_1798615607210.jpg"
+            "ver118.jpg"   = "src/assets/images/mc_ver_118_caves_1798615608744.jpg"
+            "ver117.jpg"   = "src/assets/images/mc_ver_117_caves_part1_1798630198074.jpg"
+            "ver116.jpg"   = "src/assets/images/mc_ver_116_nether_1798615607626.jpg"
+            "ver112.jpg"   = "src/assets/images/mc_ver_112_classic_1798615607780.jpg"
+            "ver18.jpg"    = "src/assets/images/mc_ver_18_bountiful_pvp_1798630199389.jpg"
+            "ver17.jpg"    = "src/assets/images/mc_ver_17_classic_river_1798630199453.jpg"
+            "ver26.jpg"    = "src/assets/images/mc_ver_26_tiny_takeover_1798630198135.jpg"
+            "survival.jpg" = "src/assets/images/instance_survival_world_1798614799798.jpg"
+            "hero.jpg"     = "src/assets/images/hero_minecraft_landscape_1798614797110.jpg"
+          }
+          foreach ($kv in $bgMap.GetEnumerator()) {
+            if (Test-Path $kv.Value) {
+              Copy-Item -Force -Path $kv.Value -Destination (Join-Path $bgDest $kv.Key)
+            }
+          }
 
           cargo add serde_json --manifest-path src-tauri/Cargo.toml
           cargo add discord-rich-presence --manifest-path src-tauri/Cargo.toml
@@ -101,8 +125,21 @@ jobs:
 
           $ErrorActionPreference = 'Stop'
           [Net.ServicePointManager]::SecurityProtocol = [Net.SecurityProtocolType]::Tls12
+          [Net.ServicePointManager]::DefaultConnectionLimit = 32
           $ProgressPreference = 'SilentlyContinue'
           Add-Type -AssemblyName System.IO.Compression.FileSystem
+          try { Add-Type -AssemblyName System.Net.Http -ErrorAction SilentlyContinue } catch {}
+
+          $script:SharedHttpClient = $null
+          try {
+            $httpHandler = New-Object System.Net.Http.HttpClientHandler
+            $httpHandler.AutomaticDecompression = [System.Net.DecompressionMethods]::GZip -bor [System.Net.DecompressionMethods]::Deflate
+            $script:SharedHttpClient = New-Object System.Net.Http.HttpClient($httpHandler)
+            $script:SharedHttpClient.Timeout = [TimeSpan]::FromSeconds(45)
+            [void]$script:SharedHttpClient.DefaultRequestHeaders.TryAddWithoutValidation("User-Agent", "OpsidianClient/1.2.0")
+          } catch {
+            $script:SharedHttpClient = $null
+          }
 
           function Emit-Progress {
             param([string]$Stage, [int]$Pct, [string]$Msg)
@@ -125,30 +162,142 @@ jobs:
             $dir = Split-Path -Parent $OutPath
             if ($dir -and -Not (Test-Path $dir)) { New-Item -ItemType Directory -Force -Path $dir | Out-Null }
             $tmp = "$OutPath.part"
+            if ($script:SharedHttpClient) {
+              try {
+                $resp = $script:SharedHttpClient.GetAsync($Url).GetAwaiter().GetResult()
+                if ($resp.IsSuccessStatusCode) {
+                  $bytes = $resp.Content.ReadAsByteArrayAsync().GetAwaiter().GetResult()
+                  $resp.Dispose()
+                  if ($bytes -and $bytes.Length -ge $MinSize) {
+                    [System.IO.File]::WriteAllBytes($tmp, $bytes)
+                    Move-Item -Force $tmp $OutPath
+                    return $true
+                  }
+                } else {
+                  $resp.Dispose()
+                }
+              } catch {}
+            }
+            try {
+              $wc = New-Object System.Net.WebClient
+              $wc.Headers.Add("User-Agent", "OpsidianClient/1.2.0")
+              $wc.DownloadFile($Url, $tmp)
+              $wc.Dispose()
+              if ((Test-Path $tmp) -and ((Get-Item $tmp).Length -ge $MinSize)) {
+                Move-Item -Force $tmp $OutPath
+                return $true
+              }
+            } catch {}
             try {
               if (Get-Command curl.exe -ErrorAction SilentlyContinue) {
-                & curl.exe -fsSL --retry 2 --connect-timeout 15 --max-time 180 -o $tmp $Url 2>$null
+                & curl.exe -fsSL --retry 1 --connect-timeout 10 --max-time 60 -o $tmp $Url 2>$null
                 if ($LASTEXITCODE -eq 0 -and (Test-Path $tmp) -and ((Get-Item $tmp).Length -ge $MinSize)) {
                   Move-Item -Force $tmp $OutPath
                   return $true
                 }
               }
             } catch {}
-            try {
-              $wc = New-Object System.Net.WebClient
-              $wc.Headers.Add("User-Agent", "OpsidianClient/1.1.0")
-              $wc.DownloadFile($Url, $tmp)
-              if ((Test-Path $tmp) -and ((Get-Item $tmp).Length -ge $MinSize)) {
-                Move-Item -Force $tmp $OutPath
-                return $true
-              }
-            } catch {}
             if (Test-Path $tmp) { Remove-Item -Force $tmp -ErrorAction SilentlyContinue }
             return $false
           }
 
+          function Invoke-ParallelDownloads {
+            param(
+              [array]$Items,
+              [int]$Throttle = 12,
+              [string]$Stage = "assets",
+              [int]$PctStart = 35,
+              [int]$PctEnd = 68,
+              [string]$Label = "Downloading files",
+              [int]$ReportEvery = 25
+            )
+            if (-Not $Items -or $Items.Count -eq 0) { return 0 }
+            $total = $Items.Count
+            $pool = [runspacefactory]::CreateRunspacePool(1, [Math]::Max(2, [Math]::Min($Throttle, $total)))
+            $pool.Open()
+            $jobs = New-Object System.Collections.Generic.List[object]
+            $workerBlock = {
+              param($u, $fb, $p, $minSz, $httpClient)
+              [Net.ServicePointManager]::SecurityProtocol = [Net.SecurityProtocolType]::Tls12
+              [Net.ServicePointManager]::DefaultConnectionLimit = 32
+              if ((Test-Path $p) -and ((Get-Item $p).Length -ge $minSz)) { return $true }
+              $d = Split-Path -Parent $p
+              if ($d -and -Not (Test-Path $d)) { New-Item -ItemType Directory -Force -Path $d | Out-Null }
+              $tmp = "$p.part"
+              $urls = @($u)
+              if ($fb) { $urls += $fb }
+              foreach ($curUrl in $urls) {
+                if (-Not $curUrl) { continue }
+                if ($httpClient) {
+                  try {
+                    $resp = $httpClient.GetAsync($curUrl).GetAwaiter().GetResult()
+                    if ($resp.IsSuccessStatusCode) {
+                      $bytes = $resp.Content.ReadAsByteArrayAsync().GetAwaiter().GetResult()
+                      $resp.Dispose()
+                      if ($bytes -and $bytes.Length -ge $minSz) {
+                        [System.IO.File]::WriteAllBytes($tmp, $bytes)
+                        Move-Item -Force $tmp $p
+                        return $true
+                      }
+                    } else {
+                      $resp.Dispose()
+                    }
+                  } catch {}
+                }
+                try {
+                  $wc = New-Object System.Net.WebClient
+                  $wc.Headers.Add("User-Agent", "OpsidianClient/1.2.0")
+                  $wc.DownloadFile($curUrl, $tmp)
+                  $wc.Dispose()
+                  if ((Test-Path $tmp) -and ((Get-Item $tmp).Length -ge $minSz)) {
+                    Move-Item -Force $tmp $p
+                    return $true
+                  }
+                } catch {}
+              }
+              if (Test-Path $tmp) { Remove-Item -Force $tmp -ErrorAction SilentlyContinue }
+              return $false
+            }
+            foreach ($item in $Items) {
+              $fb = if ($item.FallbackUrl) { [string]$item.FallbackUrl } else { "" }
+              $ms = if ($item.MinSize) { [long]$item.MinSize } else { 1 }
+              $ps = [powershell]::Create().AddScript($workerBlock).AddArgument([string]$item.Url).AddArgument($fb).AddArgument([string]$item.Path).AddArgument($ms).AddArgument($script:SharedHttpClient)
+              $ps.RunspacePool = $pool
+              $jobs.Add([pscustomobject]@{ PS = $ps; Handle = $ps.BeginInvoke() })
+            }
+            $done = 0
+            $okCount = 0
+            foreach ($j in $jobs) {
+              try {
+                $r = $j.PS.EndInvoke($j.Handle)
+                if ($r -and $r[0] -eq $true) { $okCount++ }
+              } catch {}
+              $j.PS.Dispose()
+              $done++
+              if (($done % $ReportEvery) -eq 0 -or $done -eq $total) {
+                $pct = $PctStart + [int](($done / $total) * ($PctEnd - $PctStart))
+                Emit-Progress $Stage $pct "$Label ($done/$total)..."
+              }
+            }
+            $pool.Close()
+            $pool.Dispose()
+            return $okCount
+          }
+
           function Get-JsonText {
             param([string]$Url)
+            if ($script:SharedHttpClient) {
+              try {
+                $resp = $script:SharedHttpClient.GetAsync($Url).GetAwaiter().GetResult()
+                if ($resp.IsSuccessStatusCode) {
+                  $txt = $resp.Content.ReadAsStringAsync().GetAwaiter().GetResult()
+                  $resp.Dispose()
+                  if ($txt -and $txt.Length -ge 2) { return $txt }
+                } else {
+                  $resp.Dispose()
+                }
+              } catch {}
+            }
             $tmp = [System.IO.Path]::GetTempFileName()
             try {
               if (Download-File -Url $Url -OutPath $tmp -MinSize 2) {
@@ -384,23 +533,173 @@ jobs:
             }
           }
 
+          function New-RoundedRectPath {
+            param([float]$X, [float]$Y, [float]$W, [float]$H, [float]$R)
+            $path = New-Object System.Drawing.Drawing2D.GraphicsPath
+            $d = $R * 2
+            if ($d -gt $W) { $d = $W }
+            if ($d -gt $H) { $d = $H }
+            $path.AddArc($X, $Y, $d, $d, 180, 90)
+            $path.AddArc($X + $W - $d, $Y, $d, $d, 270, 90)
+            $path.AddArc($X + $W - $d, $Y + $H - $d, $d, $d, 0, 90)
+            $path.AddArc($X, $Y + $H - $d, $d, $d, 90, 90)
+            $path.CloseFigure()
+            return $path
+          }
+
           function New-SolidPanelBitmap {
-            param([int]$W, [int]$H, $BgColor, $BorderColor, $TopHighlight)
+            param([int]$W, [int]$H, $BgColor, $BorderColor, $TopHighlight, [float]$Radius = 4)
             $bmp = New-Object System.Drawing.Bitmap($W, $H, [System.Drawing.Imaging.PixelFormat]::Format32bppArgb)
             $g = [System.Drawing.Graphics]::FromImage($bmp)
             try {
               $g.Clear([System.Drawing.Color]::Transparent)
-              $bgBrush = New-Object System.Drawing.SolidBrush($BgColor)
-              $borderPen = New-Object System.Drawing.Pen($BorderColor, 1)
-              $hiPen = New-Object System.Drawing.Pen($TopHighlight, 1)
-              $g.FillRectangle($bgBrush, 1, 1, $W - 2, $H - 2)
-              $g.DrawLine($hiPen, 2, 1, $W - 3, 1)
-              $g.DrawRectangle($borderPen, 0, 0, $W - 1, $H - 1)
-              $bgBrush.Dispose(); $borderPen.Dispose(); $hiPen.Dispose()
+              $g.SmoothingMode = [System.Drawing.Drawing2D.SmoothingMode]::AntiAlias
+              $g.PixelOffsetMode = [System.Drawing.Drawing2D.PixelOffsetMode]::HighQuality
+              $path = New-RoundedRectPath -X 0.5 -Y 0.5 -W ($W - 1.5) -H ($H - 1.5) -R $Radius
+              $botColor = [System.Drawing.Color]::FromArgb(
+                $BgColor.A,
+                [Math]::Max(0, $BgColor.R - 6),
+                [Math]::Max(0, $BgColor.G - 6),
+                [Math]::Max(0, $BgColor.B - 6)
+              )
+              $grad = New-Object System.Drawing.Drawing2D.LinearGradientBrush(
+                (New-Object System.Drawing.Point(0, 0)),
+                (New-Object System.Drawing.Point(0, $H)),
+                $BgColor,
+                $botColor
+              )
+              $g.FillPath($grad, $path)
+              $hiColor = [System.Drawing.Color]::FromArgb([Math]::Min(120, $TopHighlight.A), $TopHighlight.R, $TopHighlight.G, $TopHighlight.B)
+              $hiPen = New-Object System.Drawing.Pen($hiColor, 1)
+              $g.DrawLine($hiPen, [int]($Radius + 1), 1, [int]($W - $Radius - 2), 1)
+              $borderPen = New-Object System.Drawing.Pen($BorderColor, 1.1)
+              $g.DrawPath($borderPen, $path)
+              $path.Dispose(); $grad.Dispose(); $hiPen.Dispose(); $borderPen.Dispose()
             } finally {
               $g.Dispose()
             }
             return $bmp
+          }
+
+          function Add-VersionPanoramaFaces {
+            param(
+              $Archive,
+              [string]$BgImagePath,
+              [int]$BgR, [int]$BgG, [int]$BgB,
+              [int]$AccR, [int]$AccG, [int]$AccB
+            )
+            $faceSize = 512
+            $srcBmp = $null
+            if ($BgImagePath -and (Test-Path $BgImagePath)) {
+              try {
+                $loaded = [System.Drawing.Image]::FromFile($BgImagePath)
+                $srcBmp = New-Object System.Drawing.Bitmap($loaded)
+                $loaded.Dispose()
+              } catch { $srcBmp = $null }
+            }
+
+            if ($srcBmp) {
+              try {
+                # Build a seamless mirrored 4-face panoramic strip (2048x512) with zero grid seams
+                $stripW = $faceSize * 4
+                $stripH = $faceSize
+                $strip = New-Object System.Drawing.Bitmap($stripW, $stripH, [System.Drawing.Imaging.PixelFormat]::Format32bppArgb)
+                $sg = [System.Drawing.Graphics]::FromImage($strip)
+                try {
+                  $sg.InterpolationMode = [System.Drawing.Drawing2D.InterpolationMode]::HighQualityBicubic
+                  $sg.SmoothingMode = [System.Drawing.Drawing2D.SmoothingMode]::HighQuality
+                  $sg.PixelOffsetMode = [System.Drawing.Drawing2D.PixelOffsetMode]::HighQuality
+                  $halfW = $faceSize * 2
+                  # Front + Right from original artwork
+                  $sg.DrawImage($srcBmp, (New-Object System.Drawing.Rectangle(0, 0, $halfW, $stripH)))
+                  # Back + Left horizontally flipped for 100% seamless 360 wrapping
+                  $flipped = $srcBmp.Clone()
+                  $flipped.RotateFlip([System.Drawing.RotateFlipType]::RotateNoneFlipX)
+                  $sg.DrawImage($flipped, (New-Object System.Drawing.Rectangle($halfW, 0, $halfW, $stripH)))
+                  $flipped.Dispose()
+                  # Soft ambient vignette & darkening so title buttons stay ultra crisp
+                  $topShade = New-Object System.Drawing.Drawing2D.LinearGradientBrush(
+                    (New-Object System.Drawing.Point(0, 0)),
+                    (New-Object System.Drawing.Point(0, [int]($stripH * 0.42))),
+                    [System.Drawing.Color]::FromArgb(145, $BgR, $BgG, $BgB),
+                    [System.Drawing.Color]::FromArgb(18, $BgR, $BgG, $BgB)
+                  )
+                  $sg.FillRectangle($topShade, 0, 0, $stripW, [int]($stripH * 0.42))
+                  $botShade = New-Object System.Drawing.Drawing2D.LinearGradientBrush(
+                    (New-Object System.Drawing.Point(0, [int]($stripH * 0.62))),
+                    (New-Object System.Drawing.Point(0, $stripH)),
+                    [System.Drawing.Color]::FromArgb(18, $BgR, $BgG, $BgB),
+                    [System.Drawing.Color]::FromArgb(165, $BgR, $BgG, $BgB)
+                  )
+                  $sg.FillRectangle($botShade, 0, [int]($stripH * 0.62), $stripW, [int]($stripH * 0.38))
+                  $topShade.Dispose(); $botShade.Dispose()
+                } finally {
+                  $sg.Dispose()
+                }
+
+                # Slice 4 side faces (0=front, 1=right, 2=back, 3=left) centered on artwork focal area
+                for ($f = 0; $f -lt 4; $f++) {
+                  $face = New-Object System.Drawing.Bitmap($faceSize, $faceSize, [System.Drawing.Imaging.PixelFormat]::Format32bppArgb)
+                  $fg = [System.Drawing.Graphics]::FromImage($face)
+                  try {
+                    $sx = (($f * $faceSize) + 256) % $stripW
+                    $w1 = [Math]::Min($faceSize, $stripW - $sx)
+                    $fg.DrawImage($strip, (New-Object System.Drawing.Rectangle(0, 0, $w1, $faceSize)), (New-Object System.Drawing.Rectangle($sx, 0, $w1, $faceSize)), [System.Drawing.GraphicsUnit]::Pixel)
+                    if ($w1 -lt $faceSize) {
+                      $rem = $faceSize - $w1
+                      $fg.DrawImage($strip, (New-Object System.Drawing.Rectangle($w1, 0, $rem, $faceSize)), (New-Object System.Drawing.Rectangle(0, 0, $rem, $faceSize)), [System.Drawing.GraphicsUnit]::Pixel)
+                    }
+                  } finally {
+                    $fg.Dispose()
+                  }
+                  Add-ZipBitmapEntry -Archive $Archive -EntryPath ("assets/minecraft/textures/gui/title/background/panorama_{0}.png" -f $f) -Bitmap $face
+                  $face.Dispose()
+                }
+
+                # Top (4) and Bottom (5) smooth ambient dark cap tiles (no grid!)
+                $topColor = $srcBmp.GetPixel([int]($srcBmp.Width / 2), [int]($srcBmp.Height * 0.08))
+                $botColor = $srcBmp.GetPixel([int]($srcBmp.Width / 2), [int]($srcBmp.Height * 0.92))
+                $topCap = New-Object System.Drawing.Bitmap(256, 256, [System.Drawing.Imaging.PixelFormat]::Format32bppArgb)
+                $tg = [System.Drawing.Graphics]::FromImage($topCap)
+                $tg.Clear([System.Drawing.Color]::FromArgb(255, [int](($topColor.R + $BgR) * 0.45), [int](($topColor.G + $BgG) * 0.45), [int](($topColor.B + $BgB) * 0.45)))
+                $tg.Dispose()
+                Add-ZipBitmapEntry -Archive $Archive -EntryPath "assets/minecraft/textures/gui/title/background/panorama_4.png" -Bitmap $topCap
+                $topCap.Dispose()
+
+                $botCap = New-Object System.Drawing.Bitmap(256, 256, [System.Drawing.Imaging.PixelFormat]::Format32bppArgb)
+                $bg = [System.Drawing.Graphics]::FromImage($botCap)
+                $bg.Clear([System.Drawing.Color]::FromArgb(255, [int](($botColor.R + $BgR) * 0.4), [int](($botColor.G + $BgG) * 0.4), [int](($botColor.B + $BgB) * 0.4)))
+                $bg.Dispose()
+                Add-ZipBitmapEntry -Archive $Archive -EntryPath "assets/minecraft/textures/gui/title/background/panorama_5.png" -Bitmap $botCap
+                $botCap.Dispose()
+
+                $strip.Dispose()
+                $srcBmp.Dispose()
+                return
+              } catch {
+                if ($srcBmp) { $srcBmp.Dispose() }
+              }
+            }
+
+            # Smooth ambient radial fallback (NO harsh grid lines!)
+            $fbBmp = New-Object System.Drawing.Bitmap(256, 256, [System.Drawing.Imaging.PixelFormat]::Format32bppArgb)
+            $fg = [System.Drawing.Graphics]::FromImage($fbBmp)
+            try {
+              $grad = New-Object System.Drawing.Drawing2D.LinearGradientBrush(
+                (New-Object System.Drawing.Point(0, 0)),
+                (New-Object System.Drawing.Point(0, 256)),
+                [System.Drawing.Color]::FromArgb(255, $BgR, $BgG, $BgB),
+                [System.Drawing.Color]::FromArgb(255, [Math]::Min(255, $BgR + [int]($AccR * 0.22)), [Math]::Min(255, $BgG + [int]($AccG * 0.22)), [Math]::Min(255, $BgB + [int]($AccB * 0.22)))
+              )
+              $fg.FillRectangle($grad, 0, 0, 256, 256)
+              $grad.Dispose()
+            } finally {
+              $fg.Dispose()
+            }
+            for ($f = 0; $f -lt 6; $f++) {
+              Add-ZipBitmapEntry -Archive $Archive -EntryPath ("assets/minecraft/textures/gui/title/background/panorama_{0}.png" -f $f) -Bitmap $fbBmp
+            }
+            $fbBmp.Dispose()
           }
 
           function Install-OpsidianUiPack {
@@ -408,7 +707,8 @@ jobs:
               [string]$ProfileDir,
               [string]$Version,
               [string]$Theme,
-              [string[]]$ActiveModules
+              [string[]]$ActiveModules,
+              [string]$BgImagePath = ""
             )
             try {
               Add-Type -AssemblyName System.Drawing -ErrorAction Stop
@@ -425,11 +725,22 @@ jobs:
             $safeVer = ($Version -replace '[^a-zA-Z0-9._-]', '_')
             $packFileName = "opsidian-ui-$themeKey-$safeVer.zip"
             $packPath = Join-Path $rpDir $packFileName
+            $stampPath = Join-Path $rpDir ".opsidian-ui-stamp.txt"
+
+            $bgSize = if ($BgImagePath -and (Test-Path $BgImagePath)) { (Get-Item $BgImagePath).Length } else { 0 }
+            $hasXh = if ($ActiveModules -and ($ActiveModules -contains 'crosshair')) { "1" } else { "0" }
+            $desiredStamp = "v3|$themeKey|$safeVer|$bgSize|$hasXh"
+            if ((Test-Path $packPath) -and (Test-Path $stampPath)) {
+              $curStamp = ([System.IO.File]::ReadAllText($stampPath, [System.Text.Encoding]::UTF8)).Trim()
+              if ($curStamp -eq $desiredStamp) {
+                return $packFileName
+              }
+            }
 
             # Theme palette matching the Opsidian launcher lobby
             $accentR = 16;  $accentG = 185; $accentB = 129
             $secR    = 139; $secG    = 92;  $secB    = 246
-            $bgR     = 11;  $bgG     = 15;  $bgB     = 20
+            $bgR     = 10;  $bgG     = 14;  $bgB     = 19
             $themeLabel = "Obsidian Emerald"
             if ($themeKey -eq "midnight_violet") {
               $accentR = 168; $accentG = 85;  $accentB = 247
@@ -448,25 +759,25 @@ jobs:
               $themeLabel = "Frost Diamond"
             }
 
-            $cBg        = [System.Drawing.Color]::FromArgb(228, $bgR, $bgG, $bgB)
-            $cBgHover   = [System.Drawing.Color]::FromArgb(240, [Math]::Min(255, $bgR + 14), [Math]::Min(255, $bgG + 20), [Math]::Min(255, $bgB + 22))
-            $cBgDis     = [System.Drawing.Color]::FromArgb(180, 18, 22, 28)
-            $cBorder    = [System.Drawing.Color]::FromArgb(210, 48, 66, 84)
-            $cBorderDis = [System.Drawing.Color]::FromArgb(140, 34, 42, 52)
+            $cBg        = [System.Drawing.Color]::FromArgb(208, $bgR, $bgG, $bgB)
+            $cBgHover   = [System.Drawing.Color]::FromArgb(232, [Math]::Min(255, $bgR + 14), [Math]::Min(255, $bgG + 24), [Math]::Min(255, $bgB + 22))
+            $cBgDis     = [System.Drawing.Color]::FromArgb(160, 16, 20, 26)
+            $cBorder    = [System.Drawing.Color]::FromArgb(190, 58, 78, 96)
+            $cBorderDis = [System.Drawing.Color]::FromArgb(120, 34, 42, 52)
             $cAccent    = [System.Drawing.Color]::FromArgb(255, $accentR, $accentG, $accentB)
-            $cAccentHi  = [System.Drawing.Color]::FromArgb(140, $accentR, $accentG, $accentB)
-            $cAccentDim = [System.Drawing.Color]::FromArgb(90, $accentR, $accentG, $accentB)
+            $cAccentHi  = [System.Drawing.Color]::FromArgb(180, $accentR, $accentG, $accentB)
+            $cAccentDim = [System.Drawing.Color]::FromArgb(85, $accentR, $accentG, $accentB)
             $cSec       = [System.Drawing.Color]::FromArgb(255, $secR, $secG, $secB)
 
             $packFormat = Get-PackFormatForVersion -McVer $Version
-            $desc = "Opsidian Client UI ($themeLabel) - MC $Version"
+            $desc = "Opsidian Client Smooth 3D UI ($themeLabel) - MC $Version"
             if ($packFormat -ge 69) {
               $mcmeta = ('{{"pack":{{"pack_format":{0},"min_format":{0},"max_format":{0},"description":"{1}"}}}}' -f $packFormat, $desc)
             } else {
               $mcmeta = ('{{"pack":{{"pack_format":{0},"description":"{1}"}}}}' -f $packFormat, $desc)
             }
 
-            $nineSlice200 = '{"gui":{"scaling":{"type":"nine_slice","width":200,"height":20,"border":3}}}'
+            $nineSlice200 = '{"gui":{"scaling":{"type":"nine_slice","width":200,"height":20,"border":5}}}'
             $nineSliceHandle = '{"gui":{"scaling":{"type":"nine_slice","width":8,"height":20,"border":2}}}'
 
             if (Test-Path $packPath) {
@@ -615,32 +926,10 @@ jobs:
               $sliderBg.Dispose(); $sliderHnd.Dispose(); $sliderHndHi.Dispose()
               $hotbarBmp.Dispose(); $selBmp.Dispose()
 
-              # 4. Dark ambient title screen panorama (6 small faces matching launcher lobby)
-              $panoBmp = New-Object System.Drawing.Bitmap(128, 128, [System.Drawing.Imaging.PixelFormat]::Format32bppArgb)
-              $pg = [System.Drawing.Graphics]::FromImage($panoBmp)
-              try {
-                $pGrad = New-Object System.Drawing.Drawing2D.LinearGradientBrush(
-                  (New-Object System.Drawing.Point(0, 0)),
-                  (New-Object System.Drawing.Point(128, 128)),
-                  [System.Drawing.Color]::FromArgb(255, $bgR, $bgG, $bgB),
-                  [System.Drawing.Color]::FromArgb(255, [Math]::Min(255, $bgR + [int]($accentR * 0.14)), [Math]::Min(255, $bgG + [int]($accentG * 0.14)), [Math]::Min(255, $bgB + [int]($accentB * 0.14)))
-                )
-                $pg.FillRectangle($pGrad, 0, 0, 128, 128)
-                $gridPen = New-Object System.Drawing.Pen([System.Drawing.Color]::FromArgb(18, $accentR, $accentG, $accentB), 1)
-                for ($gx = 0; $gx -le 128; $gx += 16) {
-                  $pg.DrawLine($gridPen, $gx, 0, $gx, 128)
-                  $pg.DrawLine($gridPen, 0, $gx, 128, $gx)
-                }
-                $pGrad.Dispose(); $gridPen.Dispose()
-              } finally {
-                $pg.Dispose()
-              }
-              for ($f = 0; $f -lt 6; $f++) {
-                Add-ZipBitmapEntry -Archive $archive -EntryPath ("assets/minecraft/textures/gui/title/background/panorama_{0}.png" -f $f) -Bitmap $panoBmp
-              }
-              $panoBmp.Dispose()
+              # 4. Seamless 3D version panorama (e.g. Trial Chambers for 1.21.11) - NO harsh grid box!
+              Add-VersionPanoramaFaces -Archive $archive -BgImagePath $BgImagePath -BgR $bgR -BgG $bgG -BgB $bgB -AccR $accentR -AccG $accentG -AccB $accentB
 
-              # 5. Title edition badge ("OPSIDIAN CLIENT") for MC 1.13+
+              # 5. Smooth rounded title edition badge ("OPSIDIAN CLIENT") for MC 1.13+
               if ($packFormat -ge 4) {
                 $edBmp = New-Object System.Drawing.Bitmap(256, 32, [System.Drawing.Imaging.PixelFormat]::Format32bppArgb)
                 $eg = [System.Drawing.Graphics]::FromImage($edBmp)
@@ -648,17 +937,18 @@ jobs:
                   $eg.Clear([System.Drawing.Color]::Transparent)
                   $eg.SmoothingMode = [System.Drawing.Drawing2D.SmoothingMode]::AntiAlias
                   $eg.TextRenderingHint = [System.Drawing.Text.TextRenderingHint]::AntiAliasGridFit
-                  $pillBrush = New-Object System.Drawing.SolidBrush([System.Drawing.Color]::FromArgb(220, $bgR, $bgG, $bgB))
-                  $pillPen = New-Object System.Drawing.Pen($cAccent, 1)
-                  $eg.FillRectangle($pillBrush, 24, 3, 208, 24)
-                  $eg.DrawRectangle($pillPen, 24, 3, 208, 24)
-                  $font = New-Object System.Drawing.Font("Segoe UI", 11, [System.Drawing.FontStyle]::Bold)
+                  $pillPath = New-RoundedRectPath -X 26 -Y 3 -W 204 -H 24 -R 10
+                  $pillBrush = New-Object System.Drawing.SolidBrush([System.Drawing.Color]::FromArgb(205, $bgR, $bgG, $bgB))
+                  $pillPen = New-Object System.Drawing.Pen([System.Drawing.Color]::FromArgb(215, $accentR, $accentG, $accentB), 1.3)
+                  $eg.FillPath($pillBrush, $pillPath)
+                  $eg.DrawPath($pillPen, $pillPath)
+                  $font = New-Object System.Drawing.Font("Segoe UI", 10.5, [System.Drawing.FontStyle]::Bold)
                   $txtBrush = New-Object System.Drawing.SolidBrush($cAccent)
                   $sf = New-Object System.Drawing.StringFormat
                   $sf.Alignment = [System.Drawing.StringAlignment]::Center
                   $sf.LineAlignment = [System.Drawing.StringAlignment]::Center
-                  $eg.DrawString("OPSIDIAN CLIENT", $font, $txtBrush, (New-Object System.Drawing.RectangleF(24, 3, 208, 24)), $sf)
-                  $pillBrush.Dispose(); $pillPen.Dispose(); $font.Dispose(); $txtBrush.Dispose(); $sf.Dispose()
+                  $eg.DrawString("OPSIDIAN CLIENT", $font, $txtBrush, (New-Object System.Drawing.RectangleF(26, 3, 204, 24)), $sf)
+                  $pillPath.Dispose(); $pillBrush.Dispose(); $pillPen.Dispose(); $font.Dispose(); $txtBrush.Dispose(); $sf.Dispose()
                 } finally {
                   $eg.Dispose()
                 }
@@ -666,15 +956,11 @@ jobs:
                 $edBmp.Dispose()
               }
 
-              # 6. Dark menu background tile for Options/Multiplayer/Singleplayer lists
+              # 6. Smooth dark glass menu background tile for Options/Multiplayer/Singleplayer lists
               $bgTile = New-Object System.Drawing.Bitmap(16, 16, [System.Drawing.Imaging.PixelFormat]::Format32bppArgb)
               $bgGfx = [System.Drawing.Graphics]::FromImage($bgTile)
               try {
-                $bgGfx.Clear([System.Drawing.Color]::FromArgb(255, $bgR, $bgG, $bgB))
-                $dotBrush = New-Object System.Drawing.SolidBrush([System.Drawing.Color]::FromArgb(28, $accentR, $accentG, $accentB))
-                $bgGfx.FillRectangle($dotBrush, 0, 0, 1, 1)
-                $bgGfx.FillRectangle($dotBrush, 8, 8, 1, 1)
-                $dotBrush.Dispose()
+                $bgGfx.Clear([System.Drawing.Color]::FromArgb(245, $bgR, $bgG, $bgB))
               } finally {
                 $bgGfx.Dispose()
               }
@@ -683,20 +969,20 @@ jobs:
               Add-ZipBitmapEntry -Archive $archive -EntryPath "assets/minecraft/textures/gui/menu_list_background.png" -Bitmap $bgTile
               $bgTile.Dispose()
 
-              # 7. Opsidian splash texts
+              # 7. Crisp short splashes (never clipped)
               $splashes = @(
-                "Opsidian Client!",
-                "Powered by Opsidian!",
-                "PvP HUD Ready!",
-                "FPS Boost Enabled!",
-                "$themeLabel Theme!",
-                "Clean Vanilla UI!"
+                "Opsidian Client",
+                "Press RShift!",
+                "Smooth 3D UI",
+                "PvP HUD Ready",
+                "FPS Boosted"
               ) -join "`n"
               Add-ZipTextEntry -Archive $archive -EntryPath "assets/minecraft/texts/splashes.txt" -Text $splashes
             } finally {
               $archive.Dispose()
               $zipStream.Dispose()
             }
+            Write-Utf8NoBom -Path $stampPath -Content $desiredStamp
 
             # 8. Enable the Opsidian UI pack inside profile options.txt (keeping any user packs)
             $optionsPath = Join-Path $ProfileDir "options.txt"
@@ -759,6 +1045,8 @@ jobs:
               version = $Version
               loader = $Loader
               mcUiTheme = $Theme
+              menuKey = "RSHIFT"
+              opsidianSettingsButton = $true
               activeModules = $ActiveModules
               modules = $ModuleConfigs
               updatedAt = (Get-Date).ToUniversalTime().ToString("o")
@@ -776,16 +1064,29 @@ jobs:
               $existingFiles = @(Get-ChildItem -Path $ModsDir -Filter "*.jar" -ErrorAction SilentlyContinue | ForEach-Object { $_.Name.ToLowerInvariant() })
             }
 
-            $encodedVer = [System.Uri]::EscapeDataString(('["' + $Version + '"]'))
-            $encodedLoader = [System.Uri]::EscapeDataString(('["' + $Loader + '"]'))
+            # Skip redundant Modrinth HTTP lookups if synced cleanly in the last 24h
+            $sortedSlugs = @($HudSlugs | ForEach-Object { ([string]$_).Trim().ToLowerInvariant() } | Where-Object { $_ } | Sort-Object -Unique)
+            $slugHash = ($sortedSlugs -join ',')
+            $cachePath = Join-Path $ConfigDir ".opsidian-hud-sync.json"
+            if ((Test-Path $cachePath) -and ($existingFiles.Count -gt 0)) {
+              try {
+                $cacheObj = ([System.IO.File]::ReadAllText($cachePath, [System.Text.Encoding]::UTF8)) | ConvertFrom-Json
+                if ($cacheObj.version -eq $Version -and $cacheObj.loader -eq $Loader -and $cacheObj.slugHash -eq $slugHash) {
+                  $ageHours = ((Get-Date).ToUniversalTime() - [DateTime]::Parse([string]$cacheObj.syncedAt).ToUniversalTime()).TotalHours
+                  if ($ageHours -lt 24) {
+                    return 0
+                  }
+                }
+              } catch {}
+            }
+
             $blockedOnLow = @('simple-hud-enhanced')
-            foreach ($slug in $HudSlugs) {
-              $sLow = ([string]$slug).Trim().ToLowerInvariant()
-              if (-Not $sLow) { continue }
+            $toResolve = @()
+            foreach ($sLow in $sortedSlugs) {
               if ($SkipUnsafeTitleMods -and ($sLow -eq 'immediatelyfast' -or $sLow -eq 'rrls' -or $sLow -eq 'iris')) {
                 continue
               }
-              if ($LowRamMode -and ($blockedOnLow -contains $sLow) -and $addedCount -ge 3) {
+              if ($LowRamMode -and ($blockedOnLow -contains $sLow) -and $toResolve.Count -ge 3) {
                 continue
               }
               $already = $false
@@ -795,29 +1096,104 @@ jobs:
                   break
                 }
               }
-              if ($already) { continue }
-              try {
-                $url = "https://api.modrinth.com/v2/project/$sLow/version?game_versions=$encodedVer&loaders=$encodedLoader"
-                $verText = Get-JsonText -Url $url
-                $verList = $verText | ConvertFrom-Json
-                if ($verList -and $verList.Count -gt 0) {
-                  $bestVer = $verList[0]
-                  if ($bestVer.files -and $bestVer.files.Count -gt 0) {
-                    $fileObj = $bestVer.files | Where-Object { $_.primary } | Select-Object -First 1
-                    if (-Not $fileObj) { $fileObj = $bestVer.files[0] }
-                    $fn = [string]$fileObj.filename
-                    $dlUrl = [string]$fileObj.url
-                    if ($fn -and $dlUrl -and $fn.ToLowerInvariant().EndsWith('.jar')) {
-                      $dest = Join-Path $ModsDir $fn
-                      if (Download-File -Url $dlUrl -OutPath $dest -MinSize 100) {
-                        $addedCount++
-                        $existingFiles += $fn.ToLowerInvariant()
+              if (-Not $already) { $toResolve += $sLow }
+            }
+
+            if ($toResolve.Count -gt 0) {
+              $encodedVer = [System.Uri]::EscapeDataString(('["' + $Version + '"]'))
+              $encodedLoader = [System.Uri]::EscapeDataString(('["' + $Loader + '"]'))
+              $pool = [runspacefactory]::CreateRunspacePool(1, [Math]::Min(6, $toResolve.Count))
+              $pool.Open()
+              $jobs = New-Object System.Collections.Generic.List[object]
+              $resolveBlock = {
+                param($slug, $encVer, $encLoader, $httpClient)
+                [Net.ServicePointManager]::SecurityProtocol = [Net.SecurityProtocolType]::Tls12
+                $url = "https://api.modrinth.com/v2/project/$slug/version?game_versions=$encVer&loaders=$encLoader"
+                try {
+                  $txt = ""
+                  if ($httpClient) {
+                    $resp = $httpClient.GetAsync($url).GetAwaiter().GetResult()
+                    if ($resp.IsSuccessStatusCode) { $txt = $resp.Content.ReadAsStringAsync().GetAwaiter().GetResult() }
+                    $resp.Dispose()
+                  }
+                  if (-Not $txt) { return $null }
+                  $list = $txt | ConvertFrom-Json
+                  if (-Not $list -or $list.Count -eq 0) { return $null }
+                  $best = $list[0]
+                  $fileObj = $best.files | Where-Object { $_.primary } | Select-Object -First 1
+                  if (-Not $fileObj) { $fileObj = $best.files[0] }
+                  $depIds = @()
+                  if ($best.dependencies) {
+                    foreach ($dep in $best.dependencies) {
+                      if ($dep.dependency_type -eq 'required' -and $dep.project_id) {
+                        $depIds += [string]$dep.project_id
                       }
                     }
                   }
-                }
-              } catch {}
+                  return [pscustomobject]@{
+                    Slug = $slug
+                    FileName = [string]$fileObj.filename
+                    Url = [string]$fileObj.url
+                    DepProjectIds = $depIds
+                  }
+                } catch { return $null }
+              }
+              foreach ($slug in $toResolve) {
+                $ps = [powershell]::Create().AddScript($resolveBlock).AddArgument($slug).AddArgument($encodedVer).AddArgument($encodedLoader).AddArgument($script:SharedHttpClient)
+                $ps.RunspacePool = $pool
+                $jobs.Add([pscustomobject]@{ PS = $ps; Handle = $ps.BeginInvoke() })
+              }
+              $dlItems = New-Object System.Collections.Generic.List[object]
+              $depProjects = New-Object System.Collections.Generic.HashSet[string]
+              foreach ($j in $jobs) {
+                try {
+                  $res = $j.PS.EndInvoke($j.Handle)
+                  if ($res -and $res[0] -and $res[0].FileName -and $res[0].Url -and $res[0].FileName.ToLowerInvariant().EndsWith('.jar')) {
+                    $dlItems.Add([pscustomobject]@{
+                      Url = [string]$res[0].Url
+                      Path = (Join-Path $ModsDir ([string]$res[0].FileName))
+                      MinSize = 100
+                    })
+                    if ($res[0].DepProjectIds) {
+                      foreach ($did in $res[0].DepProjectIds) { [void]$depProjects.Add([string]$did) }
+                    }
+                  }
+                } catch {}
+                $j.PS.Dispose()
+              }
+              $pool.Close()
+              $pool.Dispose()
+
+              # Fetch required dependencies (e.g. OneConfig for EvergreenHUD RShift menu)
+              foreach ($depId in $depProjects) {
+                try {
+                  $depUrl = "https://api.modrinth.com/v2/project/$depId/version?game_versions=$encodedVer&loaders=$encodedLoader"
+                  $depTxt = Get-JsonText -Url $depUrl
+                  $depList = $depTxt | ConvertFrom-Json
+                  if ($depList -and $depList.Count -gt 0) {
+                    $dFile = $depList[0].files | Where-Object { $_.primary } | Select-Object -First 1
+                    if (-Not $dFile) { $dFile = $depList[0].files[0] }
+                    $dFn = [string]$dFile.filename
+                    $dUrl = [string]$dFile.url
+                    if ($dFn -and $dUrl -and $dFn.ToLowerInvariant().EndsWith('.jar') -and -Not (Test-Path (Join-Path $ModsDir $dFn))) {
+                      $dlItems.Add([pscustomobject]@{ Url = $dUrl; Path = (Join-Path $ModsDir $dFn); MinSize = 100 })
+                    }
+                  }
+                } catch {}
+              }
+
+              if ($dlItems.Count -gt 0) {
+                $addedCount = Invoke-ParallelDownloads -Items $dlItems.ToArray() -Throttle 8 -Stage "java" -PctStart 85 -PctEnd 89 -Label "Downloading HUD modules" -ReportEvery 1
+              }
             }
+
+            $cacheJson = [ordered]@{
+              version = $Version
+              loader = $Loader
+              slugHash = $slugHash
+              syncedAt = (Get-Date).ToUniversalTime().ToString("o")
+            }
+            Write-Utf8NoBom -Path $cachePath -Content ($cacheJson | ConvertTo-Json -Depth 3)
             return $addedCount
           }
 
@@ -880,49 +1256,49 @@ jobs:
             throw "Failed to download client.jar for Minecraft $version. Please check your network."
           }
 
-          # 3. Classpath map (keyed by group:artifact to avoid duplicate/conflicting JARs)
+          # 3. Classpath map (parallel library download for much faster first-time launch!)
           $cpMap = [ordered]@{}
           $libList = $verJson.libraries
           $totalLibs = [Math]::Max(1, $libList.Count)
-          $libIdx = 0
-          Emit-Progress "assets" 32 "Downloading Windows libraries for Minecraft $version ($totalLibs items)..."
+          $missingLibs = New-Object System.Collections.Generic.List[object]
+          $nativeJars = New-Object System.Collections.Generic.List[string]
           foreach ($lib in $libList) {
-            $libIdx++
             if (-Not (Test-RulesAllowWindows -Rules $lib.rules)) { continue }
-
             if ($lib.downloads -and $lib.downloads.artifact) {
               $art = $lib.downloads.artifact
               $relPath = [string]$art.path
               $destPath = Join-Path $libsDir ($relPath.Replace('/', '\'))
-              if (-Not (Download-File -Url $art.url -OutPath $destPath -MinSize 1)) {
-                throw "Failed to download library: $($lib.name)"
-              }
               $key = Get-LibKey -Coord ([string]$lib.name)
               $cpMap[$key] = $destPath
-              # Modern Mojang JSONs store natives as separate artifact entries with "-natives-windows"
+              if (-Not (Test-Path $destPath) -or ((Get-Item $destPath).Length -lt 1)) {
+                $missingLibs.Add([pscustomobject]@{ Url = [string]$art.url; Path = $destPath; MinSize = 1 })
+              }
               if ($relPath -match 'natives-windows') {
-                Extract-NativeJar -JarPath $destPath -DestDir $nativesDir
+                $nativeJars.Add($destPath)
               }
             }
-
             if ($lib.natives -and $lib.natives.windows) {
               $natKey = ([string]$lib.natives.windows).Replace('${arch}', '64')
               if ($lib.downloads -and $lib.downloads.classifiers -and $lib.downloads.classifiers.$natKey) {
                 $cls = $lib.downloads.classifiers.$natKey
                 $natDest = Join-Path $libsDir (([string]$cls.path).Replace('/', '\'))
-                if (Download-File -Url $cls.url -OutPath $natDest -MinSize 1) {
-                  Extract-NativeJar -JarPath $natDest -DestDir $nativesDir
+                if (-Not (Test-Path $natDest) -or ((Get-Item $natDest).Length -lt 1)) {
+                  $missingLibs.Add([pscustomobject]@{ Url = [string]$cls.url; Path = $natDest; MinSize = 1 })
                 }
+                $nativeJars.Add($natDest)
               }
             }
-
-            if (($libIdx % 12) -eq 0) {
-              $p = 32 + [int](($libIdx / $totalLibs) * 18)
-              Emit-Progress "assets" $p "Downloading libraries ($libIdx/$totalLibs)..."
-            }
+          }
+          if ($missingLibs.Count -gt 0) {
+            $libThrottle = if ($lowRamMode) { 8 } else { 14 }
+            Emit-Progress "assets" 30 "Downloading $($missingLibs.Count) libraries in parallel..."
+            [void](Invoke-ParallelDownloads -Items $missingLibs.ToArray() -Throttle $libThrottle -Stage "assets" -PctStart 30 -PctEnd 50 -Label "Downloading libraries" -ReportEvery 10)
+          }
+          foreach ($nJar in $nativeJars) {
+            if (Test-Path $nJar) { Extract-NativeJar -JarPath $nJar -DestDir $nativesDir }
           }
 
-          # 4. Asset Index & Objects
+          # 4. Asset Index & Objects (Keep-Alive HttpClient parallel download - 10x faster!)
           $assetIndexId = [string]$verJson.assetIndex.id
           $assetIndexUrl = [string]$verJson.assetIndex.url
           $assetIndexPath = Join-Path $indexesDir "$assetIndexId.json"
@@ -942,59 +1318,15 @@ jobs:
               $missingAssets.Add([pscustomobject]@{
                 Url = "https://resources.download.minecraft.net/$sub/$hash"
                 Path = $objPath
+                MinSize = 1
               })
             }
           }
 
           if ($missingAssets.Count -gt 0) {
-            $toFetch = $missingAssets.Count
-            Emit-Progress "assets" 55 "Downloading game assets ($toFetch missing files)..."
-            $throttle = if ($lowRamMode) { 6 } else { 10 }
-            $pool = [runspacefactory]::CreateRunspacePool(1, $throttle)
-            $pool.Open()
-            $jobs = New-Object System.Collections.Generic.List[object]
-            $scriptBlock = {
-              param($u, $p)
-              [Net.ServicePointManager]::SecurityProtocol = [Net.SecurityProtocolType]::Tls12
-              $d = Split-Path -Parent $p
-              if (-Not (Test-Path $d)) { New-Item -ItemType Directory -Force -Path $d | Out-Null }
-              $tmp = "$p.part"
-              try {
-                if (Get-Command curl.exe -ErrorAction SilentlyContinue) {
-                  & curl.exe -fsSL --retry 1 --connect-timeout 10 --max-time 30 -o $tmp $u 2>$null
-                  if ($LASTEXITCODE -eq 0 -and (Test-Path $tmp)) {
-                    Move-Item -Force $tmp $p
-                    return $true
-                  }
-                }
-                $wc = New-Object System.Net.WebClient
-                $wc.DownloadFile($u, $tmp)
-                if (Test-Path $tmp) {
-                  Move-Item -Force $tmp $p
-                  return $true
-                }
-              } catch {
-                if (Test-Path $tmp) { Remove-Item -Force $tmp -ErrorAction SilentlyContinue }
-              }
-              return $false
-            }
-            foreach ($item in $missingAssets) {
-              $ps = [powershell]::Create().AddScript($scriptBlock).AddArgument($item.Url).AddArgument($item.Path)
-              $ps.RunspacePool = $pool
-              $jobs.Add([pscustomobject]@{ PS = $ps; Handle = $ps.BeginInvoke() })
-            }
-            $doneCount = 0
-            foreach ($j in $jobs) {
-              try { [void]$j.PS.EndInvoke($j.Handle) } catch {}
-              $j.PS.Dispose()
-              $doneCount++
-              if (($doneCount % 80) -eq 0 -or $doneCount -eq $toFetch) {
-                $p = 55 + [int](($doneCount / $toFetch) * 14)
-                Emit-Progress "assets" $p "Downloading game assets ($doneCount/$toFetch)..."
-              }
-            }
-            $pool.Close()
-            $pool.Dispose()
+            $throttle = if ($lowRamMode) { 8 } else { 16 }
+            Emit-Progress "assets" 54 "Fast-downloading $($missingAssets.Count) game assets..."
+            [void](Invoke-ParallelDownloads -Items $missingAssets.ToArray() -Throttle $throttle -Stage "assets" -PctStart 54 -PctEnd 70 -Label "Downloading game assets" -ReportEvery 100)
           }
 
           # 5. Loader Installation (Fabric / Quilt)
@@ -1023,21 +1355,25 @@ jobs:
             $fJson = $fJsonText | ConvertFrom-Json
             $mainClass = [string]$fJson.mainClass
 
+            $missingFlibs = New-Object System.Collections.Generic.List[object]
             foreach ($flib in $fJson.libraries) {
               $coord = [string]$flib.name
               $baseUrl = if ($flib.url) { ([string]$flib.url).TrimEnd('/') } else { "https://maven.fabricmc.net" }
               $rel = Get-MavenRelativePath -Coord $coord
               $dest = Join-Path $libsDir ($rel.Replace('/', '\'))
-              $fullUrl = "$baseUrl/$rel"
-              if (-Not (Download-File -Url $fullUrl -OutPath $dest -MinSize 1)) {
-                # Fallback to Maven Central
-                $centralUrl = "https://repo1.maven.org/maven2/$rel"
-                if (-Not (Download-File -Url $centralUrl -OutPath $dest -MinSize 1)) {
-                  throw "Failed to download Fabric library: $coord"
-                }
-              }
               $key = Get-LibKey -Coord $coord
               $cpMap[$key] = $dest
+              if (-Not (Test-Path $dest) -or ((Get-Item $dest).Length -lt 1)) {
+                $missingFlibs.Add([pscustomobject]@{
+                  Url = "$baseUrl/$rel"
+                  FallbackUrl = "https://repo1.maven.org/maven2/$rel"
+                  Path = $dest
+                  MinSize = 1
+                })
+              }
+            }
+            if ($missingFlibs.Count -gt 0) {
+              [void](Invoke-ParallelDownloads -Items $missingFlibs.ToArray() -Throttle 8 -Stage "loader" -PctStart 72 -PctEnd 78 -Label "Downloading Fabric libraries" -ReportEvery 4)
             }
           } elseif ($loader -eq "quilt") {
             $loaderLabel = "Quilt"
@@ -1057,24 +1393,30 @@ jobs:
             Write-Utf8NoBom -Path $qJsonPath -Content $qJsonText
             $qJson = $qJsonText | ConvertFrom-Json
             $mainClass = [string]$qJson.mainClass
+            $missingQlibs = New-Object System.Collections.Generic.List[object]
             foreach ($qlib in $qJson.libraries) {
               $coord = [string]$qlib.name
               $baseUrl = if ($qlib.url) { ([string]$qlib.url).TrimEnd('/') } else { "https://maven.quiltmc.org/repository/release" }
               $rel = Get-MavenRelativePath -Coord $coord
               $dest = Join-Path $libsDir ($rel.Replace('/', '\'))
-              if (-Not (Download-File -Url "$baseUrl/$rel" -OutPath $dest -MinSize 1)) {
-                $centralUrl = "https://repo1.maven.org/maven2/$rel"
-                if (-Not (Download-File -Url $centralUrl -OutPath $dest -MinSize 1)) {
-                  throw "Failed to download Quilt library: $coord"
-                }
-              }
               $key = Get-LibKey -Coord $coord
               $cpMap[$key] = $dest
+              if (-Not (Test-Path $dest) -or ((Get-Item $dest).Length -lt 1)) {
+                $missingQlibs.Add([pscustomobject]@{
+                  Url = "$baseUrl/$rel"
+                  FallbackUrl = "https://repo1.maven.org/maven2/$rel"
+                  Path = $dest
+                  MinSize = 1
+                })
+              }
+            }
+            if ($missingQlibs.Count -gt 0) {
+              [void](Invoke-ParallelDownloads -Items $missingQlibs.ToArray() -Throttle 8 -Stage "loader" -PctStart 72 -PctEnd 78 -Label "Downloading Quilt libraries" -ReportEvery 4)
             }
           }
 
-          # 6. Mods cleanup & download (isolated per profile + auto-fix outdated 1.21.4 mods on 1.21.11 + legacy Intel HD 4000 + 2GB RAM mode)
-          Emit-Progress "loader" 82 "Syncing mods into .opsidian-client/profiles/$profileKey/mods..."
+          # 6. Mods cleanup & parallel download (isolated per profile + fast skip existing)
+          Emit-Progress "java" 79 "Checking mods in .opsidian-client/profiles/$profileKey/mods..."
           $heavyKeywords = @('c2me', 'vmp', 'distanthorizons', 'distant-horizons', 'journeymap')
           $isMc12110Plus = ($version -match '^1\.21\.1\d')
           $isLegacyIntelGpu = $false
@@ -1118,6 +1460,7 @@ jobs:
 
           $downloadedMods = 0
           $skippedMods = @()
+          $missingMods = New-Object System.Collections.Generic.List[object]
           if ($cfg.mods -and $cfg.mods.Count -gt 0) {
             foreach ($m in $cfg.mods) {
               if (-Not $m.enabled) { continue }
@@ -1154,14 +1497,22 @@ jobs:
                 }
               }
               $destMod = Join-Path $modsDir $fn
-              if (Download-File -Url $url -OutPath $destMod -MinSize 100) {
+              if ((Test-Path $destMod) -and ((Get-Item $destMod).Length -ge 100)) {
                 $downloadedMods++
+              } else {
+                $missingMods.Add([pscustomobject]@{ Url = $url; Path = $destMod; MinSize = 100 })
               }
             }
           }
 
-          # 7. Tune options.txt, Sodium config, Opsidian UI Resource Pack & per-version HUD modules
+          if ($missingMods.Count -gt 0) {
+            Emit-Progress "java" 80 "Fast-downloading $($missingMods.Count) mods in parallel..."
+            $downloadedMods += (Invoke-ParallelDownloads -Items $missingMods.ToArray() -Throttle 8 -Stage "java" -PctStart 80 -PctEnd 84 -Label "Downloading mods" -ReportEvery 2)
+          }
+
+          # 7. Tune options.txt, Sodium config, Smooth 3D Opsidian UI Pack & cached HUD modules
           $mcUiTheme = if ($cfg.mcUiTheme) { [string]$cfg.mcUiTheme } else { "obsidian_emerald" }
+          $bgImagePath = if ($cfg.bgImagePath) { [string]$cfg.bgImagePath } else { "" }
           $activeModsList = @()
           if ($cfg.activeModules) { $activeModsList = @($cfg.activeModules | ForEach-Object { [string]$_ }) }
           $hudSlugsList = @()
@@ -1172,10 +1523,10 @@ jobs:
             Apply-LegacyGpuSafeConfigs -ConfigDir $configDir
           }
 
-          Emit-Progress "loader" 86 "Applying Opsidian UI theme ($mcUiTheme) for Minecraft $version..."
-          $uiPackName = Install-OpsidianUiPack -ProfileDir $profileDir -Version $version -Theme $mcUiTheme -ActiveModules $activeModsList
+          Emit-Progress "java" 85 "Applying Opsidian 3D UI ($mcUiTheme) for MC $version..."
+          $uiPackName = Install-OpsidianUiPack -ProfileDir $profileDir -Version $version -Theme $mcUiTheme -ActiveModules $activeModsList -BgImagePath $bgImagePath
 
-          Emit-Progress "loader" 88 "Syncing Opsidian HUD modules for Minecraft $version..."
+          Emit-Progress "java" 88 "Syncing Opsidian HUD modules (RShift)..."
           $hudModsAdded = Sync-OpsidianHudModules -ClientDir $clientDir -ModsDir $modsDir -ConfigDir $configDir -Version $version -Loader $loader -Theme $mcUiTheme -ActiveModules $activeModsList -HudSlugs $hudSlugsList -ModuleConfigs $cfg.moduleConfigs -LowRamMode $lowRamMode -SkipUnsafeTitleMods $isLegacyIntelGpu
 
           # 8. Write final classpath file (libraries + client jar)
@@ -1214,13 +1565,95 @@ jobs:
           use std::sync::atomic::{AtomicBool, AtomicU32, Ordering};
           use std::thread;
           use std::time::{Duration, SystemTime, UNIX_EPOCH};
-          use tauri::Emitter;
+          use tauri::{Emitter, Manager};
 
           const CREATE_NO_WINDOW: u32 = 0x08000000;
           const BOOTSTRAP_PS1: &str = include_str!("../opsidian-bootstrap.ps1");
           static LAUNCH_CANCELLED: AtomicBool = AtomicBool::new(false);
           static ACTIVE_PID: AtomicU32 = AtomicU32::new(0);
           static GAME_PID: AtomicU32 = AtomicU32::new(0);
+          static GAME_WINDOW_READY: AtomicBool = AtomicBool::new(false);
+
+          #[cfg(target_os = "windows")]
+          mod win_detect {
+              #[repr(C)]
+              struct Rect {
+                  left: i32,
+                  top: i32,
+                  right: i32,
+                  bottom: i32,
+              }
+              #[link(name = "user32")]
+              extern "system" {
+                  fn EnumWindows(
+                      cb: Option<unsafe extern "system" fn(isize, isize) -> i32>,
+                      lparam: isize,
+                  ) -> i32;
+                  fn GetWindowThreadProcessId(hwnd: isize, pid: *mut u32) -> u32;
+                  fn IsWindowVisible(hwnd: isize) -> i32;
+                  fn GetWindowRect(hwnd: isize, rect: *mut Rect) -> i32;
+                  fn GetWindowTextW(hwnd: isize, buf: *mut u16, max_count: i32) -> i32;
+                  fn GetWindowTextLengthW(hwnd: isize) -> i32;
+              }
+
+              struct SearchCtx {
+                  target_pid: u32,
+                  found: bool,
+              }
+
+              unsafe extern "system" fn enum_cb(hwnd: isize, lparam: isize) -> i32 {
+                  let ctx = &mut *(lparam as *mut SearchCtx);
+                  if IsWindowVisible(hwnd) == 0 {
+                      return 1;
+                  }
+                  let mut win_pid: u32 = 0;
+                  GetWindowThreadProcessId(hwnd, &mut win_pid);
+                  if win_pid != ctx.target_pid {
+                      return 1;
+                  }
+                  let mut rect = Rect { left: 0, top: 0, right: 0, bottom: 0 };
+                  if GetWindowRect(hwnd, &mut rect) == 0 {
+                      return 1;
+                  }
+                  let w = rect.right - rect.left;
+                  let h = rect.bottom - rect.top;
+                  if w < 200 || h < 120 {
+                      return 1;
+                  }
+                  let len = GetWindowTextLengthW(hwnd);
+                  if len <= 0 {
+                      return 1;
+                  }
+                  let mut buf = vec![0u16; (len + 1) as usize];
+                  let copied = GetWindowTextW(hwnd, buf.as_mut_ptr(), (len + 1) as i32);
+                  if copied > 0 {
+                      let title = String::from_utf16_lossy(&buf[..copied as usize]).to_lowercase();
+                      if title.contains("minecraft") || (w >= 480 && h >= 300 && !title.contains("java")) {
+                          ctx.found = true;
+                          return 0;
+                      }
+                  }
+                  1
+              }
+
+              pub fn has_visible_mc_window(pid: u32) -> bool {
+                  if pid == 0 {
+                      return false;
+                  }
+                  let mut ctx = SearchCtx { target_pid: pid, found: false };
+                  unsafe {
+                      EnumWindows(Some(enum_cb), (&mut ctx as *mut SearchCtx) as isize);
+                  }
+                  ctx.found
+              }
+          }
+
+          #[cfg(not(target_os = "windows"))]
+          mod win_detect {
+              pub fn has_visible_mc_window(_pid: u32) -> bool {
+                  false
+              }
+          }
 
           fn kill_pid_tree(pid: u32) {
               if pid == 0 {
@@ -1235,6 +1668,7 @@ jobs:
           #[tauri::command]
           fn cancel_launch() -> Result<String, String> {
               LAUNCH_CANCELLED.store(true, Ordering::SeqCst);
+              GAME_WINDOW_READY.store(false, Ordering::SeqCst);
               let pid = ACTIVE_PID.swap(0, Ordering::SeqCst);
               kill_pid_tree(pid);
               let game_pid = GAME_PID.swap(0, Ordering::SeqCst);
@@ -1246,7 +1680,7 @@ jobs:
 
           #[tauri::command]
           fn is_game_running() -> bool {
-              GAME_PID.load(Ordering::SeqCst) != 0
+              GAME_WINDOW_READY.load(Ordering::SeqCst) && GAME_PID.load(Ordering::SeqCst) != 0
           }
 
           fn get_client_dir(custom_dir: Option<&str>) -> PathBuf {
@@ -1750,6 +2184,53 @@ jobs:
               fs::write(&script_path, bom_script)
                   .map_err(|e| format!("Không thể ghi script cài đặt: {}", e))?;
 
+              let bg_key = payload
+                  .get("versionBgKey")
+                  .and_then(|v| v.as_str())
+                  .unwrap_or("")
+                  .trim()
+                  .to_lowercase();
+              let bg_file = match bg_key.as_str() {
+                  "ver121" => "ver121.jpg",
+                  "ver120" => "ver120.jpg",
+                  "ver119" => "ver119.jpg",
+                  "ver118" => "ver118.jpg",
+                  "ver117" => "ver117.jpg",
+                  "ver116" => "ver116.jpg",
+                  "ver112" => "ver112.jpg",
+                  "ver18" => "ver18.jpg",
+                  "ver17" => "ver17.jpg",
+                  "ver26" => "ver26.jpg",
+                  "survival" => "survival.jpg",
+                  _ => {
+                      let v = version.trim();
+                      if v.starts_with("26.") || v.starts_with("25w") { "ver26.jpg" }
+                      else if v.starts_with("1.21") { "ver121.jpg" }
+                      else if v.starts_with("1.20") { "ver120.jpg" }
+                      else if v.starts_with("1.19") { "ver119.jpg" }
+                      else if v.starts_with("1.18") { "ver118.jpg" }
+                      else if v.starts_with("1.17") { "ver117.jpg" }
+                      else if v.starts_with("1.16") { "ver116.jpg" }
+                      else if v.starts_with("1.13") || v.starts_with("1.14") || v.starts_with("1.15") { "survival.jpg" }
+                      else if v.starts_with("1.12") { "ver112.jpg" }
+                      else if v.starts_with("1.8") { "ver18.jpg" }
+                      else if v.starts_with("1.7") { "ver17.jpg" }
+                      else { "hero.jpg" }
+                  }
+              };
+              let mut bg_image_path = String::new();
+              if let Ok(res_dir) = app.path().resource_dir() {
+                  let cand = res_dir.join("resources").join("mc-backgrounds").join(bg_file);
+                  if cand.exists() {
+                      bg_image_path = cand.to_string_lossy().to_string();
+                  } else {
+                      let cand2 = res_dir.join("mc-backgrounds").join(bg_file);
+                      if cand2.exists() {
+                          bg_image_path = cand2.to_string_lossy().to_string();
+                      }
+                  }
+              }
+
               let bootstrap_cfg = json!({
                   "clientDir": client_dir.to_string_lossy().to_string(),
                   "profileDir": profile_dir.to_string_lossy().to_string(),
@@ -1759,6 +2240,8 @@ jobs:
                   "ramMb": ram_mb,
                   "autoCleanMods": auto_clean_mods,
                   "mcUiTheme": payload.get("mcUiTheme").cloned().unwrap_or_else(|| json!("obsidian_emerald")),
+                  "bgImagePath": bg_image_path,
+                  "menuKey": "RSHIFT",
                   "activeModules": payload.get("activeModules").cloned().unwrap_or_else(|| json!([])),
                   "hudModSlugs": payload.get("hudModSlugs").cloned().unwrap_or_else(|| json!([])),
                   "moduleConfigs": payload.get("moduleConfigs").cloned().unwrap_or_else(|| json!([])),
@@ -2087,67 +2570,83 @@ jobs:
                       ));
                   }
               }
-              ACTIVE_PID.store(0, Ordering::SeqCst);
               let live_pid = game_child.id();
+              ACTIVE_PID.store(live_pid, Ordering::SeqCst);
               GAME_PID.store(live_pid, Ordering::SeqCst);
+              GAME_WINDOW_READY.store(false, Ordering::SeqCst);
               let _ = app.emit(
                   "game-state",
                   json!({
-                      "state": "running",
-                      "version": version
+                      "state": "loading",
+                      "version": version,
+                      "windowReady": false
                   }),
               );
+              emit_progress(app, "java", 94, "Đang chờ cửa sổ Minecraft mở...");
 
-              // Background watcher: keep live running state synced and notify UI on crash or exit
+              // Background watcher: wait until the real Minecraft window is visible before switching to running
               let app_watch = app.clone();
               let watch_log_path = log_path.clone();
               let watch_version = version.to_string();
               thread::spawn(move || {
-                  let exit_code = match game_child.wait() {
-                      Ok(status) => {
-                          let code = status.code();
-                          let was_cancelled = LAUNCH_CANCELLED.load(Ordering::SeqCst);
-                          GAME_PID.store(0, Ordering::SeqCst);
-                          let _ = app_watch.emit(
-                              "game-state",
-                              json!({
-                                  "state": "stopped",
-                                  "version": watch_version,
-                                  "exitCode": code
-                              }),
-                          );
-                          if !was_cancelled && !status.success() {
-                              let tail = tail_file(&watch_log_path, 25);
-                              let _ = app_watch.emit(
-                                  "game-crashed",
-                                  json!({
-                                      "version": watch_version,
-                                      "exitCode": code,
-                                      "tail": tail,
-                                      "logPath": watch_log_path.to_string_lossy().to_string()
-                                  }),
-                              );
-                          }
-                          code
+                  let mut window_announced = false;
+                  let final_status = loop {
+                      if LAUNCH_CANCELLED.load(Ordering::SeqCst) {
+                          break None;
                       }
-                      Err(_) => {
-                          GAME_PID.store(0, Ordering::SeqCst);
+                      if !window_announced && win_detect::has_visible_mc_window(live_pid) {
+                          window_announced = true;
+                          GAME_WINDOW_READY.store(true, Ordering::SeqCst);
+                          ACTIVE_PID.store(0, Ordering::SeqCst);
                           let _ = app_watch.emit(
                               "game-state",
                               json!({
-                                  "state": "stopped",
-                                  "version": watch_version
+                                  "state": "running",
+                                  "version": watch_version,
+                                  "windowReady": true
                               }),
                           );
-                          None
+                          emit_progress(&app_watch, "done", 100, "Cửa sổ Minecraft đã mở!");
+                      }
+                      match game_child.try_wait() {
+                          Ok(Some(status)) => break Some(status),
+                          Ok(None) => thread::sleep(Duration::from_millis(350)),
+                          Err(_) => break None,
                       }
                   };
-                  let _ = exit_code;
+
+                  let was_cancelled = LAUNCH_CANCELLED.load(Ordering::SeqCst);
+                  ACTIVE_PID.store(0, Ordering::SeqCst);
+                  GAME_PID.store(0, Ordering::SeqCst);
+                  GAME_WINDOW_READY.store(false, Ordering::SeqCst);
+                  let code = final_status.as_ref().and_then(|s| s.code());
+                  let _ = app_watch.emit(
+                      "game-state",
+                      json!({
+                          "state": "stopped",
+                          "version": watch_version,
+                          "exitCode": code,
+                          "windowReady": false
+                      }),
+                  );
+                  if let Some(status) = final_status {
+                      if !was_cancelled && !status.success() {
+                          let tail = tail_file(&watch_log_path, 25);
+                          let _ = app_watch.emit(
+                              "game-crashed",
+                              json!({
+                                  "version": watch_version,
+                                  "exitCode": code,
+                                  "tail": tail,
+                                  "logPath": watch_log_path.to_string_lossy().to_string()
+                              }),
+                          );
+                      }
+                  }
               });
 
-              emit_progress(app, "done", 100, "Minecraft đã khởi chạy thành công!");
               Ok(format!(
-                  "Đang chạy Minecraft {} ({} MB RAM{})",
+                  "Đang mở Minecraft {} ({} MB RAM{}) — chờ cửa sổ game...",
                   version,
                   ram_mb,
                   if low_ram_mode { " · Chế độ Siêu nhẹ 2GB" } else { "" }

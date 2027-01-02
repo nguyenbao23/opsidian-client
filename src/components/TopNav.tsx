@@ -165,8 +165,8 @@ export function TopNav({
               className="inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-lg border border-[#1f2935] bg-[#0f141a] hover:border-emerald-500/50 text-xs font-medium text-[#dce6e8] transition-colors whitespace-nowrap shrink-0"
             >
               <Languages className="h-3.5 w-3.5 text-emerald-400" />
-              <span className="font-mono text-[11px]">{currentLang.flag}</span>
-              <span className="hidden lg:inline">{currentLang.nativeName}</span>
+              <span className="font-mono text-[11px]" data-no-translate="true">{currentLang.flag}</span>
+              <span className="hidden lg:inline" data-no-translate="true">{currentLang.nativeName}</span>
             </button>
 
             {langOpen && (
@@ -205,7 +205,7 @@ export function TopNav({
                           <span className="font-mono text-[10px] font-bold px-1.5 py-0.5 rounded bg-[#18222c] text-[#a7bcc0] shrink-0">
                             {item.flag}
                           </span>
-                          <span className="truncate">
+                          <span className="truncate" data-no-translate="true">
                             <span className="block font-medium">{item.nativeName}</span>
                             <span className="block text-[10px] text-[#788e94]">{item.region}</span>
                           </span>
@@ -255,7 +255,7 @@ export function TopNav({
             type="button"
             onClick={() => onSelectView('store')}
             className="inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-lg border border-amber-500/35 bg-amber-500/10 hover:bg-amber-500/20 text-xs font-mono font-bold text-amber-300 transition-colors whitespace-nowrap shrink-0 tabular-nums"
-            title="Cửa hàng Xu (1 phút chơi = +1 Xu)"
+            title={t.ui.coinsStoreTip}
           >
             <Coins className="h-3.5 w-3.5 text-amber-400" />
             <span>{coins.toLocaleString('vi-VN')}</span>
@@ -269,8 +269,8 @@ export function TopNav({
                 ? 'border-emerald-500/50 bg-emerald-500/12 text-emerald-300 hover:bg-emerald-500/20'
                 : 'border-[#1f2935] bg-[#0f141a] text-[#9eb2b6] hover:border-[#324354] hover:text-white'
             }`}
-            title={hasVersionUpdate ? 'Có bản cập nhật mới — nhấn để cập nhật' : 'Cập nhật phiên bản'}
-            aria-label="Cập nhật phiên bản"
+            title={hasVersionUpdate ? t.ui.updateAvailableTip : t.ui.updateVersionTip}
+            aria-label={t.ui.updateVersionTip}
           >
             <ArrowUpCircle className="h-4 w-4" />
             {hasVersionUpdate && (

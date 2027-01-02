@@ -69,6 +69,22 @@ export function getVersionArtwork(mcVersion: string): string {
   return ASSETS.heroLandscape;
 }
 
+export function getVersionBgKey(mcVersion: string): string {
+  const v = mcVersion.trim();
+  if (/^26(\.|$)/.test(v) || /^25w/.test(v)) return 'ver26';
+  if (/^1\.21(\.|$)/.test(v) || /^24w(1[89]|[2-9]\d)/.test(v)) return 'ver121';
+  if (/^1\.20(\.|$)/.test(v)) return 'ver120';
+  if (/^1\.19(\.|$)/.test(v)) return 'ver119';
+  if (/^1\.18(\.|$)/.test(v)) return 'ver118';
+  if (/^1\.17(\.|$)/.test(v)) return 'ver117';
+  if (/^1\.16(\.|$)/.test(v)) return 'ver116';
+  if (/^1\.(13|14|15)(\.|$)/.test(v)) return 'survival';
+  if (/^1\.12(\.|$)/.test(v)) return 'ver112';
+  if (/^1\.8(\.|$)/.test(v)) return 'ver18';
+  if (/^1\.7(\.|$)/.test(v)) return 'ver17';
+  return 'hero';
+}
+
 export function getVersionEraTitle(mcVersion: string): string {
   const v = mcVersion.trim();
   if (/^26/.test(v)) return 'Tiny Takeover';

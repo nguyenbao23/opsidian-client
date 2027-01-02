@@ -9,9 +9,11 @@ import {
   X,
 } from 'lucide-react';
 import type { LaunchStageKey, LaunchState } from '../lib/tauriBridge';
+import { TRANSLATIONS, type LanguageCode } from '../lib/i18n';
 
 interface LaunchProgressBarProps {
   state: LaunchState;
+  lang?: LanguageCode;
   onOpenMinecraftDir: () => void;
   onOpenJavaSettings: () => void;
   onOpenDemoMode: () => void;
@@ -23,6 +25,7 @@ const STAGE_ORDER: LaunchStageKey[] = ['runtime', 'manifest', 'assets', 'loader'
 
 export function LaunchProgressBar({
   state,
+  lang = 'vi',
   onOpenMinecraftDir,
   onOpenJavaSettings,
   onOpenDemoMode,
@@ -31,16 +34,17 @@ export function LaunchProgressBar({
 }: LaunchProgressBarProps) {
   if (!state.active && !state.error && state.stage !== 'done') return null;
 
+  const t = TRANSLATIONS[lang];
   const loaderLabel = state.loaderLabel || 'Fabric';
   const isInstallingRuntime = state.stage === 'runtime';
   const steps: Array<{ key: LaunchStageKey; label: string }> = [
     ...(isInstallingRuntime
-      ? [{ key: 'runtime' as LaunchStageKey, label: 'Tải Java Runtime' }]
+      ? [{ key: 'runtime' as LaunchStageKey, label: t.launch.stepRuntime }]
       : []),
-    { key: 'manifest', label: 'Tải manifest từ Mojang' },
-    { key: 'assets', label: 'Tải thư viện & tài nguyên' },
-    { key: 'loader', label: `Cài ${loaderLabel} Loader` },
-    { key: 'java', label: 'Tải mod & Khởi động Java' },
+    { key: 'manifest', label: t.launch.stepManifest },
+    { key: 'assets', label: t.launch.stepAssets },
+    { key: 'loader', label: t.launch.stepLoader.replace('{loader}', loaderLabel) },
+    { key: 'java', label: t.launch.stepJava },
   ];
 
   const activeOrder = steps.map((s) => s.key);
@@ -76,12 +80,12 @@ export function LaunchProgressBar({
           <div className="min-w-0">
             <div className="text-xs sm:text-sm font-semibold text-white truncate">
               {isError
-                ? 'Không thể khởi chạy Minecraft thật'
+                ? t.launch.failedTitle
                 : isDone
-                ? `Đã mở Minecraft ${state.instanceName || ''}`
+                ? `${t.launch.windowOpened}${state.instanceName ? ` (${state.instanceName})` : ''}`
                 : isInstallingRuntime
-                ? 'Đang tải và giải nén Java 25 Runtime độc lập...'
-                : `Đang chuẩn bị vào game${state.instanceName ? ` (${state.instanceName})` : ''}...`}
+                ? t.launch.installingRuntime
+                : `${t.launch.preparing}${state.instanceName ? ` (${state.instanceName})` : ''}...`}
             </div>
             <div
               className={`text-[11px] sm:text-xs leading-relaxed ${
@@ -101,7 +105,7 @@ export function LaunchProgressBar({
               className="inline-flex items-center gap-1.5 rounded-lg border border-rose-500/45 bg-rose-500/15 hover:bg-rose-500/25 px-3 py-1.5 text-xs font-semibold text-rose-200 transition-colors whitespace-nowrap"
             >
               <Square className="h-3 w-3 fill-current" />
-              <span>Hủy chạy</span>
+              <span>{t.launch.cancelBtn}</span>
             </button>
           )}
           <button
@@ -170,7 +174,7 @@ export function LaunchProgressBar({
             className="inline-flex items-center gap-1.5 rounded-lg border border-[#324354] bg-[#131a22] hover:bg-[#1b2530] px-3 py-1.5 text-xs font-semibold text-[#eaf1f0] transition-colors"
           >
             <FolderOpen className="h-3.5 w-3.5 text-emerald-400" />
-            <span>Mở thư mục .opsidian-client</span>
+            <span>{t.launch.openClientDir}</span>
           </button>
           <button
             type="button"
@@ -178,7 +182,7 @@ export function LaunchProgressBar({
             className="inline-flex items-center gap-1.5 rounded-lg border border-amber-500/40 bg-amber-500/15 hover:bg-amber-500/25 px-3 py-1.5 text-xs font-semibold text-amber-200 transition-colors"
           >
             <SlidersHorizontal className="h-3.5 w-3.5" />
-            <span>Chọn đường dẫn Launcher/Java thủ công</span>
+            <span>{t.launch.manualJava}</span>
           </button>
           <button
             type="button"
@@ -186,7 +190,7 @@ export function LaunchProgressBar({
             className="inline-flex items-center gap-1.5 rounded-lg border border-violet-500/40 bg-violet-500/15 hover:bg-violet-500/25 px-3 py-1.5 text-xs font-semibold text-violet-200 transition-colors"
           >
             <Gamepad2 className="h-3.5 w-3.5" />
-            <span>Chơi thử (Demo Mode)</span>
+            <span>{t.launch.demoMode}</span>
           </button>
         </div>
       )}

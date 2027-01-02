@@ -376,7 +376,7 @@ export function HomeView({
             {servers.length > 0 && (
               <div className="inline-flex items-center gap-2 rounded-lg border border-[#2a3846] bg-[#0b1016]/85 backdrop-blur-sm px-2.5 py-1.5 text-xs text-[#cfe0e2] max-w-full">
                 <Globe className="h-3.5 w-3.5 text-emerald-400 shrink-0" />
-                <span className="text-[#8ba2a8] whitespace-nowrap">Quick Play:</span>
+                <span className="text-[#8ba2a8] whitespace-nowrap">{t.ui.quickPlay}</span>
                 <select
                   aria-label="Chọn máy chủ tự động vào khi nhấn PLAY"
                   value={quickPlayServer}
@@ -392,7 +392,7 @@ export function HomeView({
                   className="bg-transparent text-xs font-medium text-white focus:outline-none max-w-[200px] sm:max-w-[240px] cursor-pointer"
                 >
                   <option value="" className="bg-[#0e141a] text-[#dce7e8]">
-                    Mở sảnh chính (Không tự vào)
+                    {t.ui.openMainLobby}
                   </option>
                   {servers.map((srv) => (
                     <option key={srv.id} value={srv.address} className="bg-[#0e141a] text-white">
@@ -452,27 +452,38 @@ export function HomeView({
               }`}
             >
               <ArrowUpCircle className="h-4 w-4 text-emerald-400" />
-              <span>{newerPatchVersion ? `Cập nhật ${newerPatchVersion}` : 'Cập nhật'}</span>
+              <span>{newerPatchVersion ? `${t.ui.update} ${newerPatchVersion}` : t.ui.update}</span>
             </button>
 
-            {launchState.active ? (
-              <button
-                type="button"
-                onClick={onCancelLaunch}
-                className="inline-flex items-center gap-2 px-5 py-2.5 rounded-lg bg-rose-500/20 hover:bg-rose-500/30 border border-rose-500/55 text-sm font-extrabold tracking-wide text-rose-200 transition-colors whitespace-nowrap shrink-0"
-              >
-                <Loader2 className="h-4 w-4 animate-spin text-rose-300" />
-                <span>Hủy chạy</span>
-              </button>
+            {launchState.active && !isGameRunning ? (
+              <div className="inline-flex items-center gap-2 shrink-0">
+                <button
+                  type="button"
+                  disabled
+                  title={t.launch.waitingWindow}
+                  className="inline-flex items-center gap-2 px-5 py-2.5 rounded-lg bg-emerald-500/20 border border-emerald-400/45 text-sm font-extrabold tracking-wide text-emerald-200 cursor-wait whitespace-nowrap shrink-0"
+                >
+                  <Loader2 className="h-4 w-4 animate-spin text-emerald-300" />
+                  <span>{t.launch.loadingBtn}</span>
+                </button>
+                <button
+                  type="button"
+                  onClick={onCancelLaunch}
+                  className="inline-flex items-center gap-1.5 px-4 py-2.5 rounded-lg bg-rose-500/20 hover:bg-rose-500/30 border border-rose-500/55 text-sm font-bold text-rose-200 transition-colors whitespace-nowrap shrink-0"
+                >
+                  <X className="h-4 w-4" />
+                  <span>{t.launch.cancelBtn}</span>
+                </button>
+              </div>
             ) : isGameRunning ? (
               <button
                 type="button"
                 disabled
-                title="Minecraft đang chạy trên máy của bạn"
+                title={t.launch.runningTooltip}
                 className="inline-flex items-center gap-2 px-6 py-2.5 rounded-lg bg-emerald-500/20 border border-emerald-400/55 text-sm font-extrabold tracking-wide text-emerald-200 cursor-default whitespace-nowrap shrink-0"
               >
                 <span className="h-2.5 w-2.5 rounded-full bg-emerald-400 animate-pulse shrink-0" />
-                <span>ĐANG CHƠI</span>
+                <span>{t.launch.runningBtn}</span>
               </button>
             ) : (
               <button
@@ -492,7 +503,7 @@ export function HomeView({
               title="Xem trước giao diện Vanilla, hiệu ứng kiếm & cosmetic trong Client"
             >
               <Gamepad2 className="h-3.5 w-3.5 text-emerald-400" />
-              <span>Chơi thử (Demo Mode)</span>
+              <span>{t.ui.demoMode}</span>
             </button>
           </div>
         </div>
@@ -500,6 +511,7 @@ export function HomeView({
 
       <LaunchProgressBar
         state={launchState}
+        lang={lang}
         onOpenMinecraftDir={onOpenMinecraftDir}
         onOpenJavaSettings={onOpenManualJava}
         onOpenDemoMode={() => onNavigate('gameui')}
@@ -545,7 +557,7 @@ export function HomeView({
               className="inline-flex items-center gap-1.5 rounded-md bg-emerald-500/20 hover:bg-emerald-500/30 border border-emerald-400/40 px-3 py-1 text-xs font-semibold text-emerald-200 whitespace-nowrap"
             >
               <Gauge className="h-3.5 w-3.5" />
-              <span>Mở tùy chỉnh FPS</span>
+              <span>{t.ui.openFpsTuning}</span>
             </button>
           )}
         </div>
@@ -635,7 +647,7 @@ export function HomeView({
           <div className="flex items-center justify-between gap-2 text-xs text-[#869ba0]">
             <span>{t.metrics.ramJava}</span>
             <span className="text-[11px] font-medium text-violet-300">
-              {ramPanelOpen ? 'Đóng' : 'Chỉnh RAM'}
+              {ramPanelOpen ? t.ui.close : t.ui.editRam}
             </span>
           </div>
           <div className="mt-1 font-mono text-xl font-semibold text-violet-300 tabular-nums">
@@ -730,10 +742,10 @@ export function HomeView({
       <section className="space-y-4">
         <div className="flex flex-wrap items-center justify-between gap-3">
           <h2 className="font-display text-xl font-bold text-[#f0f4f3]">
-            Latest News{' '}
+            {t.ui.latestNews}{' '}
             {unreadNewsCount > 0 && (
               <span className="text-sm font-medium text-[#8ba1a6] tabular-nums">
-                ({unreadNewsCount} chưa đọc)
+                ({unreadNewsCount} {t.ui.unread})
               </span>
             )}
           </h2>
@@ -743,7 +755,7 @@ export function HomeView({
               onClick={onMarkAllNewsRead}
               className="text-xs font-medium text-emerald-400 hover:text-emerald-300 transition-colors"
             >
-              Đánh dấu đã đọc tất cả
+              {t.ui.markAllRead}
             </button>
           )}
         </div>
@@ -868,10 +880,10 @@ export function HomeView({
       <section className="space-y-4">
         <div className="flex items-center justify-between gap-4">
           <h2 className="font-display text-xl font-semibold text-[#f0f4f3]">
-            Gói Mod cài nhanh 1 chạm
+            {t.ui.quickModpacks}
           </h2>
           <span className="text-xs text-[#80959a]">
-            Tự khớp với MC {activeInstance.mcVersion}
+            {t.ui.autoMatchMc} {activeInstance.mcVersion}
           </span>
         </div>
 
@@ -917,17 +929,17 @@ export function HomeView({
                   {busy ? (
                     <>
                       <Loader2 className="h-3.5 w-3.5 animate-spin" />
-                      <span>Đang cài đặt...</span>
+                      <span>{t.ui.installing}</span>
                     </>
                   ) : done ? (
                     <>
                       <Check className="h-3.5 w-3.5" />
-                      <span>Đã cài vào hồ sơ</span>
+                      <span>{t.ui.installed}</span>
                     </>
                   ) : (
                     <>
                       <Download className="h-3.5 w-3.5" />
-                      <span>Cài ngay vào hồ sơ</span>
+                      <span>{t.ui.installNow}</span>
                     </>
                   )}
                 </button>
@@ -989,7 +1001,7 @@ export function HomeView({
                   className="inline-flex items-center gap-1.5 px-3 py-2 rounded-lg bg-[#141920] hover:bg-[#1c232d] border border-[#242f3b] text-xs font-medium text-[#d8e6e8] transition-colors whitespace-nowrap shrink-0"
                 >
                   <RefreshCw className={`h-3.5 w-3.5 text-emerald-400 ${checkingUpdates ? 'animate-spin' : ''}`} />
-                  <span>{checkingUpdates ? 'Đang kiểm tra...' : 'Kiểm tra cập nhật'}</span>
+                  <span>{checkingUpdates ? t.ui.checking : t.ui.checkUpdates}</span>
                 </button>
                 {updateCount > 0 && (
                   <button
@@ -999,7 +1011,7 @@ export function HomeView({
                     className="inline-flex items-center gap-1.5 px-3 py-2 rounded-lg bg-emerald-500 hover:bg-emerald-400 text-xs font-semibold text-[#061510] transition-colors whitespace-nowrap shrink-0"
                   >
                     <Download className="h-3.5 w-3.5" />
-                    <span>Cập nhật tất cả ({updateCount})</span>
+                    <span>{t.ui.updateAll} ({updateCount})</span>
                   </button>
                 )}
               </>
@@ -1010,7 +1022,7 @@ export function HomeView({
               className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-lg bg-[#141920] hover:bg-[#1c232d] border border-[#242f3b] text-xs font-medium text-[#f0f4f3] transition-colors whitespace-nowrap shrink-0"
             >
               <Plus className="h-3.5 w-3.5" />
-              <span>Thêm mod</span>
+              <span>{t.ui.addMod}</span>
             </button>
           </div>
         </div>
@@ -1023,7 +1035,7 @@ export function HomeView({
                 type="text"
                 value={modFilter}
                 onChange={(e) => setModFilter(e.target.value)}
-                placeholder="Lọc mod trong hồ sơ..."
+                placeholder={t.ui.filterMods}
                 className="w-full rounded-lg border border-[#202831] bg-[#0f1317] pl-9 pr-3 py-2 text-xs text-[#f0f4f3] placeholder:text-[#5c6f75] focus:border-emerald-500 focus:outline-none"
               />
             </div>
@@ -1038,21 +1050,21 @@ export function HomeView({
                 ) : (
                   <Copy className="h-3.5 w-3.5" />
                 )}
-                <span>{copiedModList ? 'Đã chép DS' : 'Chép DS mod'}</span>
+                <span>{copiedModList ? t.ui.copiedList : t.ui.copyList}</span>
               </button>
               <button
                 type="button"
                 onClick={() => onSetAllModsEnabled(activeInstance.id, true)}
                 className="px-2.5 py-1.5 rounded-md border border-[#202831] bg-[#0f1317] hover:bg-[#17222b] text-[#b4c8ca] hover:text-emerald-400 transition-colors whitespace-nowrap"
               >
-                Bật tất cả
+                {t.ui.enableAll}
               </button>
               <button
                 type="button"
                 onClick={() => onSetAllModsEnabled(activeInstance.id, false)}
                 className="px-2.5 py-1.5 rounded-md border border-[#202831] bg-[#0f1317] hover:bg-[#17222b] text-[#b4c8ca] hover:text-white transition-colors whitespace-nowrap"
               >
-                Tắt tất cả
+                {t.ui.disableAll}
               </button>
             </div>
           </div>

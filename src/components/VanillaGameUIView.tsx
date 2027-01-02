@@ -12,6 +12,7 @@ import {
   MessageSquare,
   Palette,
   Play,
+  Settings2,
   ShieldAlert,
   ShieldCheck,
   SlidersHorizontal,
@@ -29,11 +30,12 @@ import type {
   SavedServer,
   WalletState,
 } from '../types';
-import { ASSETS, getAccountTypeLabel, MC_UI_THEMES, resolveAccountAvatar, STORE_ITEMS } from '../lib/constants';
+import { getAccountTypeLabel, getVersionArtwork, MC_UI_THEMES, resolveAccountAvatar, STORE_ITEMS } from '../lib/constants';
 import { LANGUAGES, TRANSLATIONS, type LanguageCode } from '../lib/i18n';
 import { SafeImage } from './SafeImage';
 import { StoreItemArt } from './StoreItemArt';
 import { CrosshairGraphic, loadCrosshairConfig } from './CrosshairDesigner';
+import { HudDragCanvas } from './HudDragCanvas';
 
 interface VanillaGameUIViewProps {
   activeInstance: MinecraftInstance;
@@ -52,6 +54,10 @@ interface VanillaGameUIViewProps {
   autoCleanMods?: boolean;
   onToggleInGameNotifications?: (enabled: boolean) => void;
   onToggleAutoCleanMods?: (enabled: boolean) => void;
+  onUpdateModule?: (id: string, patch: Partial<ClientModule>) => void;
+  onResetModulePositions?: () => void;
+  onOpenOpsidianSettings?: () => void;
+  onOpenModulesOverlay?: () => void;
 }
 
 type ScreenMode =
@@ -91,11 +97,17 @@ export function VanillaGameUIView({
   autoCleanMods = true,
   onToggleInGameNotifications,
   onToggleAutoCleanMods,
+  onUpdateModule,
+  onResetModulePositions,
+  onOpenOpsidianSettings,
+  onOpenModulesOverlay,
 }: VanillaGameUIViewProps) {
-  const [screen, setScreen] = useState<ScreenMode>('pause');
+  const [screen, setScreen] = useState<ScreenMode>('title');
   const [joiningServer, setJoiningServer] = useState<string | null>(null);
   const [notice, setNotice] = useState('');
   const [hudToastDismissed, setHudToastDismissed] = useState(false);
+  const [hudEditMode, setHudEditMode] = useState(true);
+  const [bgTilt, setBgTilt] = useState<{ rx: number; ry: number }>({ rx: 0, ry: 0 });
   const [lanMode, setLanMode] = useState<'Survival' | 'Creative' | 'Adventure' | 'Spectator'>('Survival');
   const [lanCheats, setLanCheats] = useState(false);
 
@@ -132,7 +144,7 @@ export function VanillaGameUIView({
               { id: 'title', label: t.mc.titleMode },
               { id: 'multiplayer', label: t.mc.multiplayerMode },
               { id: 'pause', label: t.mc.pauseMode },
-              { id: 'hud', label: 'HUD & Tâm ngắm' },
+              { id: 'hud', label: t.ui.hudAndCrosshair },
               { id: 'language', label: `${t.common.language} (16)` },
             ] as const
           ).map((item) => (
@@ -154,18 +166,33 @@ export function VanillaGameUIView({
 
       {/* Live Redesigned Minecraft Screen */}
       <section
-        className="relative overflow-hidden rounded-2xl border min-h-[520px] flex flex-col justify-between p-5 sm:p-8"
+        onPointerMove={(e) => {
+          const rect = e.currentTarget.getBoundingClientRect();
+          if (rect.width <= 0 || rect.height <= 0) return;
+          const nx = (e.clientX - rect.left) / rect.width - 0.5;
+          const ny = (e.clientY - rect.top) / rect.height - 0.5;
+          setBgTilt({ rx: -ny * 3.2, ry: nx * 4.2 });
+        }}
+        onPointerLeave={() => setBgTilt({ rx: 0, ry: 0 })}
+        className="relative overflow-hidden rounded-2xl border min-h-[540px] flex flex-col justify-between p-5 sm:p-8 shadow-2xl"
         style={{ borderColor: theme.border }}
       >
-        <SafeImage
-          src={activeInstance.coverImage || ASSETS.heroLandscape}
-          alt="Opsidian Vanilla Panorama"
-          className="absolute inset-0 h-full w-full object-cover scale-[1.03]"
-          fallbackClassName="absolute inset-0 h-full w-full"
-        />
+        <div
+          className="absolute -inset-4 transition-transform duration-500 ease-out will-change-transform"
+          style={{
+            transform: `perspective(1200px) rotateX(${bgTilt.rx}deg) rotateY(${bgTilt.ry}deg) scale(1.06)`,
+          }}
+        >
+          <SafeImage
+            src={getVersionArtwork(activeInstance.mcVersion)}
+            alt={`Không gian 3D Minecraft ${activeInstance.mcVersion}`}
+            className="h-full w-full object-cover"
+            fallbackClassName="h-full w-full"
+          />
+        </div>
         <div
           aria-hidden="true"
-          className="absolute inset-0 bg-gradient-to-t from-[#05070a]/92 via-[#070a0f]/60 to-[#05070a]/68 backdrop-blur-[2px]"
+          className="absolute inset-0 bg-gradient-to-t from-[#05080c]/88 via-[#070b11]/45 to-[#05080c]/60"
         />
 
         {/* Top Bar inside Minecraft */}
@@ -330,7 +357,7 @@ export function VanillaGameUIView({
               <button
                 type="button"
                 onClick={onOpenDownloadPage}
-                className="ops-cta-sheen w-full py-3 rounded-lg font-display font-bold text-sm tracking-wide text-[#06100d] transition-transform hover:scale-[1.01] flex items-center justify-center gap-2"
+                className="ops-cta-sheen w-full py-3 rounded-xl font-display font-bold text-sm tracking-wide text-[#06100d] transition-all duration-200 hover:scale-[1.015] shadow-lg flex items-center justify-center gap-2"
                 style={{ background: `linear-gradient(90deg, ${theme.accent}, ${theme.accentSecondary})` }}
               >
                 <Play className="h-4 w-4 fill-current" />
@@ -340,7 +367,7 @@ export function VanillaGameUIView({
               <button
                 type="button"
                 onClick={() => setScreen('multiplayer')}
-                className="w-full py-2.5 rounded-lg border backdrop-blur-md font-display font-semibold text-sm text-white hover:brightness-125 transition-all"
+                className="w-full py-2.5 rounded-xl border border-white/15 backdrop-blur-xl font-display font-semibold text-sm text-white shadow-[inset_0_1px_0_rgba(255,255,255,0.14)] hover:brightness-125 hover:scale-[1.01] transition-all duration-200"
                 style={{ background: theme.panelBg, borderColor: theme.border }}
               >
                 {t.mc.multiplayer} ({servers.length})
@@ -349,28 +376,39 @@ export function VanillaGameUIView({
               <button
                 type="button"
                 onClick={() => setScreen('pause')}
-                className="w-full py-2.5 rounded-lg border backdrop-blur-md font-display font-semibold text-sm text-white hover:brightness-125 transition-all"
+                className="w-full py-2.5 rounded-xl border backdrop-blur-xl font-display font-semibold text-sm text-white shadow-[inset_0_1px_0_rgba(255,255,255,0.12)] hover:brightness-125 hover:scale-[1.01] transition-all duration-200"
                 style={{ background: theme.panelBg, borderColor: theme.border }}
               >
                 {t.mc.realms}
               </button>
 
-              <button
-                type="button"
-                onClick={() => onNavigate('modules')}
-                className="w-full py-2.5 rounded-lg border backdrop-blur-md font-display font-semibold text-sm text-white hover:brightness-125 transition-all flex items-center justify-center gap-2"
-                style={{ background: theme.buttonBg, borderColor: theme.border }}
-              >
-                <Sparkles className="h-4 w-4" style={{ color: theme.accent }} />
-                <span>{t.mc.opsidianModules} ({enabledModules.length})</span>
-              </button>
+              <div className="grid grid-cols-2 gap-2">
+                <button
+                  type="button"
+                  onClick={() => (onOpenModulesOverlay ? onOpenModulesOverlay() : onNavigate('modules'))}
+                  className="py-2.5 px-2.5 rounded-xl border backdrop-blur-xl font-display font-semibold text-xs text-white shadow-[inset_0_1px_0_rgba(255,255,255,0.14)] hover:brightness-125 hover:scale-[1.01] transition-all duration-200 flex items-center justify-center gap-1.5"
+                  style={{ background: theme.buttonBg, borderColor: theme.border }}
+                >
+                  <Sparkles className="h-3.5 w-3.5 shrink-0" style={{ color: theme.accent }} />
+                  <span className="truncate">{t.ui.modulesRShift}</span>
+                </button>
+                <button
+                  type="button"
+                  onClick={() => (onOpenOpsidianSettings ? onOpenOpsidianSettings() : setScreen('options'))}
+                  className="py-2.5 px-2.5 rounded-xl border backdrop-blur-xl font-display font-semibold text-xs text-white shadow-[inset_0_1px_0_rgba(255,255,255,0.14)] hover:brightness-125 hover:scale-[1.01] transition-all duration-200 flex items-center justify-center gap-1.5"
+                  style={{ background: theme.buttonBg, borderColor: theme.border }}
+                >
+                  <Settings2 className="h-3.5 w-3.5 shrink-0" style={{ color: theme.accentSecondary }} />
+                  <span className="truncate">{t.ui.opsidianSettings}</span>
+                </button>
+              </div>
 
               <div className="grid grid-cols-[44px_1fr_1fr] gap-2">
                 <button
                   type="button"
                   onClick={() => setScreen('language')}
                   title={t.common.language}
-                  className="py-2.5 rounded-lg border backdrop-blur-md text-xs font-semibold text-white hover:brightness-125 transition-all flex items-center justify-center"
+                  className="py-2.5 rounded-xl border backdrop-blur-xl text-xs font-semibold text-white shadow-[inset_0_1px_0_rgba(255,255,255,0.12)] hover:brightness-125 transition-all flex items-center justify-center"
                   style={{ background: theme.panelBg, borderColor: theme.border }}
                 >
                   <Languages className="h-4 w-4" style={{ color: theme.accent }} />
@@ -378,7 +416,7 @@ export function VanillaGameUIView({
                 <button
                   type="button"
                   onClick={() => setScreen('options')}
-                  className="py-2.5 rounded-lg border backdrop-blur-md text-xs font-semibold text-white hover:brightness-125 transition-all flex items-center justify-center gap-1.5"
+                  className="py-2.5 rounded-xl border backdrop-blur-xl text-xs font-semibold text-white shadow-[inset_0_1px_0_rgba(255,255,255,0.12)] hover:brightness-125 transition-all flex items-center justify-center gap-1.5"
                   style={{ background: theme.panelBg, borderColor: theme.border }}
                 >
                   <SlidersHorizontal className="h-3.5 w-3.5" />
@@ -387,7 +425,7 @@ export function VanillaGameUIView({
                 <button
                   type="button"
                   onClick={() => onNavigate('home')}
-                  className="py-2.5 rounded-lg border backdrop-blur-md text-xs font-semibold text-white hover:brightness-125 transition-all flex items-center justify-center gap-1.5"
+                  className="py-2.5 rounded-xl border backdrop-blur-xl text-xs font-semibold text-white shadow-[inset_0_1px_0_rgba(255,255,255,0.12)] hover:brightness-125 transition-all flex items-center justify-center gap-1.5"
                   style={{ background: theme.panelBg, borderColor: theme.border }}
                 >
                   <LogOut className="h-3.5 w-3.5" />
@@ -487,25 +525,25 @@ export function VanillaGameUIView({
               </button>
             </div>
 
-            {/* Row 4: Opsidian Modules | Language */}
+            {/* Row 4: Modules (RShift) | Opsidian Settings */}
             <div className="grid grid-cols-2 gap-2.5">
               <button
                 type="button"
-                onClick={() => onNavigate('modules')}
-                className="py-2.5 px-3 rounded-lg border text-xs font-semibold text-white hover:brightness-125 transition-all flex items-center justify-center gap-1.5"
+                onClick={() => (onOpenModulesOverlay ? onOpenModulesOverlay() : onNavigate('modules'))}
+                className="py-2.5 px-3 rounded-xl border text-xs font-semibold text-white shadow-[inset_0_1px_0_rgba(255,255,255,0.12)] hover:brightness-125 transition-all flex items-center justify-center gap-1.5"
                 style={{ background: theme.buttonBg, borderColor: theme.border }}
               >
                 <Sparkles className="h-3.5 w-3.5 shrink-0" style={{ color: theme.accent }} />
-                <span className="truncate">{t.mc.opsidianModules} ({enabledModules.length})</span>
+                <span className="truncate">{t.ui.modulesRShift}</span>
               </button>
               <button
                 type="button"
-                onClick={() => setScreen('language')}
-                className="py-2.5 px-3 rounded-lg border text-xs font-semibold text-white hover:brightness-125 transition-all flex items-center justify-center gap-1.5"
+                onClick={() => (onOpenOpsidianSettings ? onOpenOpsidianSettings() : setScreen('options'))}
+                className="py-2.5 px-3 rounded-xl border text-xs font-semibold text-white shadow-[inset_0_1px_0_rgba(255,255,255,0.12)] hover:brightness-125 transition-all flex items-center justify-center gap-1.5"
                 style={{ background: theme.buttonBg, borderColor: theme.border }}
               >
-                <Languages className="h-3.5 w-3.5 shrink-0" style={{ color: theme.accent }} />
-                <span className="truncate">{t.common.language} ({currentLangObj.flag})</span>
+                <Settings2 className="h-3.5 w-3.5 shrink-0" style={{ color: theme.accentSecondary }} />
+                <span className="truncate">{t.ui.opsidianSettings}</span>
               </button>
             </div>
 
@@ -587,6 +625,23 @@ export function VanillaGameUIView({
         {/* HUD & CUSTOM CROSSHAIR */}
         {screen === 'hud' && (() => {
           const crosshair = loadCrosshairConfig();
+          if (onUpdateModule) {
+            return (
+              <div className="relative z-10 flex-1 my-4">
+                <HudDragCanvas
+                  mcVersion={activeInstance.mcVersion}
+                  modules={modules}
+                  crosshair={crosshair}
+                  editMode={hudEditMode}
+                  onUpdateModule={onUpdateModule}
+                  onToggleEditMode={() => setHudEditMode((v) => !v)}
+                  onResetPositions={onResetModulePositions}
+                  minHeightClass="min-h-[380px] sm:min-h-[420px]"
+                  accentColor={theme.accent}
+                />
+              </div>
+            );
+          }
           const activeIds = new Set(enabledModules.map((m) => m.id));
           const showFps = activeIds.has('fps') || enabledModules.some((m) => m.name.toLowerCase().includes('fps'));
           const showCps = activeIds.has('cps') || enabledModules.some((m) => m.name.toLowerCase().includes('cps'));
@@ -672,7 +727,7 @@ export function VanillaGameUIView({
                   className="rounded-lg px-3 py-1.5 text-xs font-semibold text-[#06100d] transition-opacity hover:opacity-90 whitespace-nowrap"
                   style={{ background: theme.accent }}
                 >
-                  Tùy chỉnh HUD & Tâm ngắm
+                  {t.ui.customHudBtn}
                 </button>
               </div>
             </div>
@@ -891,8 +946,8 @@ export function VanillaGameUIView({
                       <span className="font-mono text-[10px] font-bold text-white/70">{item.flag}</span>
                       {selected && <Check className="h-3.5 w-3.5 text-emerald-400" />}
                     </div>
-                    <div className="mt-1 text-xs font-bold text-white truncate">{item.nativeName}</div>
-                    <div className="text-[10px] text-white/60 truncate">{item.mcLocale}</div>
+                    <div className="mt-1 text-xs font-bold text-white truncate" data-no-translate="true">{item.nativeName}</div>
+                    <div className="text-[10px] text-white/60 truncate" data-no-translate="true">{item.mcLocale}</div>
                   </button>
                 );
               })}

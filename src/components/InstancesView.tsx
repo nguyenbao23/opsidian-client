@@ -8,6 +8,7 @@ import {
   FileDown,
   FileUp,
   Gamepad2,
+  Loader2,
   Pencil,
   Play,
   Plus,
@@ -25,12 +26,14 @@ import {
   LOADER_LABELS,
 } from '../lib/constants';
 import type { LaunchState } from '../lib/tauriBridge';
+import { TRANSLATIONS, type LanguageCode } from '../lib/i18n';
 import { LaunchProgressBar } from './LaunchProgressBar';
 import { SafeImage } from './SafeImage';
 
 interface InstancesViewProps {
   instances: MinecraftInstance[];
   activeInstanceId: string;
+  lang?: LanguageCode;
   mcVersions: string[];
   allMcVersions: string[];
   totalMcVersionsCount: number;
@@ -60,6 +63,7 @@ const LOADER_OPTIONS: ModLoader[] = ['fabric', 'forge', 'neoforge', 'quilt', 'va
 export function InstancesView({
   instances,
   activeInstanceId,
+  lang = 'vi',
   mcVersions,
   allMcVersions,
   totalMcVersionsCount,
@@ -83,6 +87,7 @@ export function InstancesView({
   onDismissLaunchState,
   onImportInstance,
 }: InstancesViewProps) {
+  const t = TRANSLATIONS[lang];
   const [showModal, setShowModal] = useState(false);
   const [editingId, setEditingId] = useState<string | null>(null);
   const [name, setName] = useState('');
@@ -359,6 +364,7 @@ export function InstancesView({
 
       <LaunchProgressBar
         state={launchState}
+        lang={lang}
         onOpenMinecraftDir={onOpenMinecraftDir}
         onOpenJavaSettings={onOpenManualJava}
         onOpenDemoMode={() => onNavigate('gameui')}
@@ -468,23 +474,31 @@ export function InstancesView({
                   {instance.name}
                 </button>
                 <div className="flex items-center gap-0.5 shrink-0">
-                  {isGameRunning && isActive ? (
+                  {launchState.active && isActive && !isGameRunning ? (
                     <span
-                      title="Minecraft đang chạy trên máy của bạn"
+                      title={t.launch.waitingWindow}
+                      className="inline-flex items-center gap-1 px-1.5 py-0.5 rounded-md bg-emerald-500/15 border border-emerald-400/40 text-[10px] font-bold text-emerald-200 whitespace-nowrap shrink-0"
+                    >
+                      <Loader2 className="h-2.5 w-2.5 animate-spin text-emerald-300" />
+                      <span>{t.launch.loadingBtn}</span>
+                    </span>
+                  ) : isGameRunning && isActive ? (
+                    <span
+                      title={t.launch.runningTooltip}
                       className="inline-flex items-center gap-1 px-1.5 py-0.5 rounded-md bg-emerald-500/20 border border-emerald-400/45 text-[10px] font-bold text-emerald-200 whitespace-nowrap shrink-0"
                     >
                       <span className="h-1.5 w-1.5 rounded-full bg-emerald-400 animate-pulse" />
-                      <span>ĐANG CHƠI</span>
+                      <span>{t.launch.runningBtn}</span>
                     </span>
                   ) : (
                     <button
                       type="button"
-                      disabled={isGameRunning}
+                      disabled={isGameRunning || launchState.active}
                       onClick={() => {
                         onSelectInstance(instance.id);
                         onLaunchInstance(instance);
                       }}
-                      title={isGameRunning ? 'Minecraft đang chạy' : `Chơi ${instance.name}`}
+                      title={isGameRunning ? t.launch.runningTooltip : `${t.common.play} ${instance.name}`}
                       className="p-1 rounded-md text-emerald-400 hover:bg-emerald-500/15 disabled:opacity-35 transition-colors shrink-0"
                     >
                       <Play

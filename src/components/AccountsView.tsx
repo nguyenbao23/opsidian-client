@@ -7,13 +7,11 @@ import {
   KeyRound,
   Loader2,
   RotateCcw,
-  ShieldCheck,
   Shuffle,
   Trash2,
   UserPlus,
 } from 'lucide-react';
 import type { PlayerAccount } from '../types';
-import { authenticateElyBy } from '../lib/api';
 import {
   generateOfflineUuid,
   getAccountTypeLabel,
@@ -50,9 +48,6 @@ export function AccountsView({
 }: AccountsViewProps) {
   const [tab, setTab] = useState<'microsoft' | 'crack' | 'elyby'>('microsoft');
   const [crackName, setCrackName] = useState('');
-  const [elyUser, setElyUser] = useState('');
-  const [elyPassword, setElyPassword] = useState('');
-  const [elyMode, setElyMode] = useState<'auth' | 'username'>('auth');
   const [msClientId, setMsClientId] = useState<string>(() => {
     try {
       return localStorage.getItem(MS_CLIENT_ID_KEY) || '';
@@ -286,59 +281,10 @@ export function AccountsView({
     setNotice(`Đã tạo tài khoản Crack "${clean}".`);
   };
 
-  const handleAddElyBy = async (e: React.FormEvent) => {
-    e.preventDefault();
+  const handleOpenElyByWebsite = () => {
     setError('');
-    setNotice('');
-
-    if (elyMode === 'username') {
-      const clean = elyUser.trim().replace(/[^a-zA-Z0-9_]/g, '').slice(0, 20);
-      if (clean.length < 3) {
-        setError('Vui lòng nhập tên tài khoản Ely.by hợp lệ (ít nhất 3 ký tự).');
-        return;
-      }
-      const account: PlayerAccount = {
-        id: `ely-${Date.now()}`,
-        username: clean,
-        uuid: generateOfflineUuid(clean),
-        type: 'elyby',
-        skinUrl: `/api/auth/elyby/skin/${encodeURIComponent(clean)}`,
-        elyVerified: false,
-        createdAt: new Date().toISOString(),
-        lastUsedAt: new Date().toISOString(),
-      };
-      onAddAccount(account);
-      setElyUser('');
-      setNotice(`Đã thêm tài khoản Ely.by "${clean}" (tự động gắn authlib-injector khi xuất Client).`);
-      return;
-    }
-
-    if (!elyUser.trim() || !elyPassword) {
-      setError('Vui lòng nhập email/tên đăng nhập và mật khẩu Ely.by.');
-      return;
-    }
-    setLoading(true);
-    try {
-      const res = await authenticateElyBy(elyUser.trim(), elyPassword);
-      const account: PlayerAccount = {
-        id: `ely-${Date.now()}`,
-        username: res.username,
-        uuid: res.uuid || generateOfflineUuid(res.username),
-        type: 'elyby',
-        skinUrl: `/api/auth/elyby/skin/${encodeURIComponent(res.username)}`,
-        elyVerified: true,
-        createdAt: new Date().toISOString(),
-        lastUsedAt: new Date().toISOString(),
-      };
-      onAddAccount(account);
-      setElyUser('');
-      setElyPassword('');
-      setNotice(`Đăng nhập Ely.by thành công với tài khoản "${res.username}". Mật khẩu không được lưu lại.`);
-    } catch (err) {
-      setError(err instanceof Error ? err.message : 'Xác thực Ely.by thất bại.');
-    } finally {
-      setLoading(false);
-    }
+    setNotice('Đã mở trang đăng nhập Ely.by trên trình duyệt.');
+    void openExternalUrl('https://account.ely.by/login');
   };
 
   return (
@@ -567,66 +513,32 @@ export function AccountsView({
             </p>
           </form>
         ) : (
-          <form onSubmit={handleAddElyBy} className="space-y-4">
-            <div className="flex flex-wrap items-center gap-3 text-xs">
+          <div className="rounded-xl border border-violet-500/30 bg-[#120f1c] p-5 flex flex-col sm:flex-row sm:items-center justify-between gap-4">
+            <div className="space-y-1.5 min-w-0">
+              <div className="text-sm font-semibold text-[#f0f4f3]">
+                Đăng nhập qua trang web Ely.by
+              </div>
+              <p className="text-xs text-[#9aa8ae] leading-relaxed">
+                Nhấn nút bên cạnh để mở trang web chính thức của Ely.by và đăng nhập trực tiếp trên trình duyệt của bạn.
+              </p>
               <button
                 type="button"
-                onClick={() => setElyMode('auth')}
-                className={`px-3 py-1.5 rounded-md font-medium transition-colors ${
-                  elyMode === 'auth'
-                    ? 'bg-[#211b36] text-violet-300'
-                    : 'text-[#8ea1a6] hover:text-white'
-                }`}
+                onClick={() => void openExternalUrl('https://ely.by/')}
+                className="inline-flex items-center gap-1 text-xs font-medium text-violet-300 hover:text-violet-200 hover:underline"
               >
-                Xác thực trực tiếp Ely.by
-              </button>
-              <button
-                type="button"
-                onClick={() => setElyMode('username')}
-                className={`px-3 py-1.5 rounded-md font-medium transition-colors ${
-                  elyMode === 'username'
-                    ? 'bg-[#211b36] text-violet-300'
-                    : 'text-[#8ea1a6] hover:text-white'
-                }`}
-              >
-                Chỉ liên kết tên người dùng
+                <span>Mở trang chủ ely.by</span>
+                <ExternalLink className="h-3 w-3" />
               </button>
             </div>
-
-            <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
-              <input
-                type="text"
-                value={elyUser}
-                onChange={(e) => setElyUser(e.target.value)}
-                placeholder={elyMode === 'auth' ? 'Email hoặc tên đăng nhập Ely.by' : 'Tên tài khoản Ely.by'}
-                className="rounded-lg border border-[#26313d] bg-[#090c10] px-4 py-2.5 text-sm text-[#f0f4f3] placeholder:text-[#5c6f75] focus:border-violet-500 focus:outline-none"
-              />
-              {elyMode === 'auth' && (
-                <input
-                  type="password"
-                  value={elyPassword}
-                  onChange={(e) => setElyPassword(e.target.value)}
-                  placeholder="Mật khẩu Ely.by (không lưu trữ)"
-                  className="rounded-lg border border-[#26313d] bg-[#090c10] px-4 py-2.5 text-sm text-[#f0f4f3] placeholder:text-[#5c6f75] focus:border-violet-500 focus:outline-none"
-                />
-              )}
-            </div>
-
-            <div className="flex flex-wrap items-center justify-between gap-3">
-              <span className="inline-flex items-center gap-1.5 text-xs text-[#899ea4]">
-                <ShieldCheck className="h-4 w-4 text-violet-400" />
-                <span>Mật khẩu chỉ gửi HTTPS tới authserver.ely.by, không lưu trên máy hoặc server.</span>
-              </span>
-              <button
-                type="submit"
-                disabled={loading}
-                className="ops-cta-sheen inline-flex items-center gap-2 px-5 py-2.5 rounded-lg bg-violet-500 hover:bg-violet-400 disabled:opacity-60 text-sm font-semibold text-white transition-colors whitespace-nowrap"
-              >
-                {loading ? <Loader2 className="h-4 w-4 animate-spin" /> : <UserPlus className="h-4 w-4" />}
-                <span>{elyMode === 'auth' ? 'Đăng nhập Ely.by' : 'Liên kết tên Ely.by'}</span>
-              </button>
-            </div>
-          </form>
+            <button
+              type="button"
+              onClick={handleOpenElyByWebsite}
+              className="ops-cta-sheen inline-flex items-center justify-center gap-2 px-5 py-2.5 rounded-lg bg-violet-500 hover:bg-violet-400 text-sm font-semibold text-white transition-colors whitespace-nowrap shrink-0"
+            >
+              <ExternalLink className="h-4 w-4" />
+              <span>Đăng nhập Ely.by</span>
+            </button>
+          </div>
         )}
       </section>
 

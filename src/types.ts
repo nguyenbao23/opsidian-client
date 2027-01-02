@@ -29,6 +29,8 @@ export interface ClientModule {
   scale: number;
   accentColor: string;
   position: 'top-left' | 'top-right' | 'bottom-left' | 'bottom-right' | 'center';
+  xPct?: number;
+  yPct?: number;
   keybind?: string;
 }
 

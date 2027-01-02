@@ -46,7 +46,8 @@ import {
   type LaunchStageKey,
   type LaunchState,
 } from './lib/tauriBridge';
-import { loadLanguage, saveLanguage, type LanguageCode } from './lib/i18n';
+import { loadLanguage, saveLanguage, TRANSLATIONS, type LanguageCode } from './lib/i18n';
+import { useRuntimeTranslation } from './lib/i18nRuntime';
 import { checkClientUpdate, fetchMojangVersions, resolveModrinthModBySlug } from './lib/api';
 import { getHudSlugsForModules } from './lib/hudModules';
 import {
@@ -84,6 +85,7 @@ import { SwordCursor } from './components/SwordCursor';
 import { CommandPalette } from './components/CommandPalette';
 import { CrashAnalyzerModal } from './components/CrashAnalyzerModal';
 import { VersionUpdateModal } from './components/VersionUpdateModal';
+import { OpsidianModulesOverlay, type OverlayTab } from './components/OpsidianModulesOverlay';
 import { TopNav } from './components/TopNav';
 import { HomeView } from './components/HomeView';
 import { InstancesView } from './components/InstancesView';
@@ -116,8 +118,12 @@ export default function App() {
   const [friends, setFriends] = useState<FriendEntry[]>(() => loadFriends(DEFAULT_FRIENDS));
   const [wallet, setWallet] = useState<WalletState>(() => loadWallet(DEFAULT_WALLET));
   const [lang, setLang] = useState<LanguageCode>(() => loadLanguage());
+  const t = TRANSLATIONS[lang];
+  useRuntimeTranslation(lang);
   const [activeView, setActiveView] = useState<NavView>('home');
   const [paletteOpen, setPaletteOpen] = useState(false);
+  const [overlayOpen, setOverlayOpen] = useState(false);
+  const [overlayTab, setOverlayTab] = useState<OverlayTab>('modules');
   const [crashOpen, setCrashOpen] = useState(false);
   const [updaterOpen, setUpdaterOpen] = useState(false);
   const [updaterTab, setUpdaterTab] = useState<'mc' | 'client'>('mc');
@@ -136,6 +142,8 @@ export default function App() {
     message: '',
   });
   const [isGameRunning, setIsGameRunning] = useState(false);
+  const windowReadyRef = useRef(false);
+  const doneTimerRef = useRef<number | null>(null);
 
   const visibleMcVersions = useMemo(
     () => (showOlderVersions ? mcVersions : filterLatestPerMajor(mcVersions)),
@@ -207,11 +215,24 @@ export default function App() {
 
   useEffect(() => {
     const onKeyDown = (e: KeyboardEvent) => {
+      const target = e.target as HTMLElement | null;
+      const isTyping =
+        target &&
+        (target.tagName === 'INPUT' ||
+          target.tagName === 'TEXTAREA' ||
+          target.tagName === 'SELECT' ||
+          target.isContentEditable);
+
       if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'k') {
         e.preventDefault();
         setPaletteOpen((prev) => !prev);
+      } else if (e.code === 'ShiftRight' && !isTyping && !e.repeat) {
+        e.preventDefault();
+        setOverlayTab('modules');
+        setOverlayOpen((prev) => !prev);
       } else if (e.key === 'Escape') {
         setPaletteOpen(false);
+        setOverlayOpen(false);
         setCrashOpen(false);
       }
     };
@@ -226,10 +247,20 @@ export default function App() {
     void subscribeGameCrashed((evt) => {
       if (!active) return;
       setIsGameRunning(false);
+      windowReadyRef.current = false;
+      setLaunchState((prev) =>
+        prev.active
+          ? { active: false, stage: 'manifest', progress: 0, message: '' }
+          : prev
+      );
       const ver = evt.version || activeInstance.mcVersion;
       const codeText =
-        typeof evt.exitCode === 'number' ? ` (mã thoát ${evt.exitCode})` : '';
-      showToast(`Minecraft ${ver} bị văng sau màn hình chờ${codeText}. Đang mở trình chẩn đoán lỗi...`);
+        typeof evt.exitCode === 'number' ? ` (${evt.exitCode})` : '';
+      showToast(
+        t.launch.crashedToast
+          .replace('{version}', ver)
+          .replace('{code}', codeText)
+      );
       setCrashOpen(true);
     }).then((fn) => {
       if (!active) {
@@ -242,18 +273,62 @@ export default function App() {
       active = false;
       if (unlisten) unlisten();
     };
-  }, [activeInstance.mcVersion]);
+  }, [activeInstance.mcVersion, t.launch.crashedToast]);
 
   useEffect(() => {
     if (!isTauriRuntime()) return;
     let active = true;
     let unlisten: (() => void) | null = null;
     void isGameRunningViaTauri().then((running) => {
-      if (active) setIsGameRunning(running);
+      if (active) {
+        windowReadyRef.current = running;
+        setIsGameRunning(running);
+      }
     });
     void subscribeGameState((evt) => {
       if (!active) return;
-      setIsGameRunning(evt.state === 'running');
+      if (evt.state === 'loading') {
+        windowReadyRef.current = false;
+        setIsGameRunning(false);
+        setLaunchState((prev) => ({
+          ...prev,
+          active: true,
+          stage: 'java',
+          progress: Math.max(prev.progress, 94),
+          message: t.launch.waitingWindow,
+        }));
+      } else if (evt.state === 'running') {
+        windowReadyRef.current = true;
+        setIsGameRunning(true);
+        if (doneTimerRef.current !== null) {
+          window.clearTimeout(doneTimerRef.current);
+        }
+        setLaunchState((prev) => ({
+          ...prev,
+          active: false,
+          stage: 'done',
+          progress: 100,
+          message: t.launch.windowOpened,
+        }));
+        const ver = evt.version || activeInstance.mcVersion;
+        showToast(t.launch.windowReadyToast.replace('{version}', ver));
+        doneTimerRef.current = window.setTimeout(() => {
+          setLaunchState((curr) =>
+            curr.stage === 'done'
+              ? { active: false, stage: 'manifest', progress: 0, message: '' }
+              : curr
+          );
+          doneTimerRef.current = null;
+        }, 4000);
+      } else {
+        windowReadyRef.current = false;
+        setIsGameRunning(false);
+        setLaunchState((prev) =>
+          prev.active
+            ? { active: false, stage: 'manifest', progress: 0, message: '' }
+            : prev
+        );
+      }
     }).then((fn) => {
       if (!active) {
         fn();
@@ -263,9 +338,12 @@ export default function App() {
     });
     return () => {
       active = false;
+      if (doneTimerRef.current !== null) {
+        window.clearTimeout(doneTimerRef.current);
+      }
       if (unlisten) unlisten();
     };
-  }, []);
+  }, [activeInstance.mcVersion, t.launch.waitingWindow, t.launch.windowOpened, t.launch.windowReadyToast]);
 
   useEffect(() => {
     fetchMojangVersions(includeSnapshots)
@@ -472,6 +550,7 @@ export default function App() {
 
   const handleCancelLaunch = () => {
     launchCancelRef.current = true;
+    windowReadyRef.current = false;
     setIsGameRunning(false);
     setLaunchState({
       active: false,
@@ -479,7 +558,7 @@ export default function App() {
       progress: 0,
       message: '',
     });
-    showToast('Đã hủy khởi chạy Minecraft.');
+    showToast(t.launch.cancelledToast);
     void cancelLaunchViaTauri().catch(() => {
       // Safe fallback when running in browser or older EXE without cancel_launch
     });
@@ -512,9 +591,11 @@ export default function App() {
     // If running in a regular web browser, keep smooth fallback to in-client Demo Mode
     if (!isTauriRuntime()) {
       setActiveView('gameui');
-      showToast('Đang mở chế độ Chơi thử (Demo Mode) trên trình duyệt web');
+      showToast(t.launch.launchingToast);
       return;
     }
+
+    windowReadyRef.current = false;
 
     launchCancelRef.current = false;
     setLaunchState({
@@ -706,15 +787,17 @@ export default function App() {
         if (launchCancelRef.current) return;
         await launchMinecraftViaTauri(payload);
         if (launchCancelRef.current) return;
-        setLaunchState({
-          active: false,
-          stage: 'manifest',
-          progress: 0,
-          message: '',
-        });
-        showToast(
-          `Đã mở Minecraft ${target.mcVersion} (${loaderLabel}) từ .opsidian-client`
-        );
+        // Keep the launcher in "ĐANG TẢI..." until Rust's Win32 window detector
+        // emits game-state="running" after the actual Minecraft window opens.
+        if (!windowReadyRef.current) {
+          setLaunchState((prev) => ({
+            ...prev,
+            active: true,
+            stage: 'java',
+            progress: Math.max(prev.progress, 94),
+            message: t.launch.waitingWindow,
+          }));
+        }
       } finally {
         window.clearTimeout(stageTimer1);
         window.clearTimeout(stageTimer2);
@@ -948,6 +1031,18 @@ export default function App() {
   const handleResetModules = () => {
     setModules(DEFAULT_MODULES.map((m) => ({ ...m })));
     showToast('Đã đặt lại tất cả module về mặc định');
+  };
+
+  const handleResetModulePositions = () => {
+    setModules((prev) =>
+      prev.map((m) => ({ ...m, xPct: undefined, yPct: undefined }))
+    );
+    showToast('Đã đặt lại vị trí các module HUD về mặc định');
+  };
+
+  const openOverlay = (tab: OverlayTab = 'modules') => {
+    setOverlayTab(tab);
+    setOverlayOpen(true);
   };
 
   const handleMarkNewsRead = (id: string) => {
@@ -1207,6 +1302,32 @@ export default function App() {
         onUpgradeInstance={handleUpgradeInstance}
       />
 
+      {/* Right Shift Modules / Drag-HUD / Opsidian Settings Overlay */}
+      <OpsidianModulesOverlay
+        open={overlayOpen}
+        initialTab={overlayTab}
+        activeInstance={activeInstance}
+        modules={modules}
+        uiTheme={javaSettings.mcUiTheme || 'obsidian_emerald'}
+        autoCleanMods={javaSettings.autoCleanMods !== false}
+        inGameNotifications={javaSettings.inGameNotifications !== false}
+        onClose={() => setOverlayOpen(false)}
+        onToggleModule={handleToggleModule}
+        onUpdateModule={handleUpdateModule}
+        onResetPositions={handleResetModulePositions}
+        onChangeUiTheme={(theme) => {
+          setJavaSettings((prev) => ({ ...prev, mcUiTheme: theme }));
+          showToast(`Đã áp dụng chủ đề ${MC_UI_THEMES[theme]?.label || theme} cho toàn bộ sảnh & giao diện MC`);
+        }}
+        onToggleAutoCleanMods={(enabled) =>
+          setJavaSettings((prev) => ({ ...prev, autoCleanMods: enabled }))
+        }
+        onToggleInGameNotifications={(enabled) =>
+          setJavaSettings((prev) => ({ ...prev, inGameNotifications: enabled }))
+        }
+        onNavigate={setActiveView}
+      />
+
       <TopNav
         activeView={activeView}
         onSelectView={setActiveView}
@@ -1283,6 +1404,7 @@ export default function App() {
             <InstancesView
               instances={instances}
               activeInstanceId={activeInstance.id}
+              lang={lang}
               mcVersions={visibleMcVersions}
               allMcVersions={mcVersions}
               totalMcVersionsCount={mcVersions.length}
@@ -1323,6 +1445,8 @@ export default function App() {
               onSwitchLoader={handleSwitchInstanceLoader}
               onInstallMod={handleInstallMod}
               onShowToast={showToast}
+              onResetPositions={handleResetModulePositions}
+              onOpenOverlay={(tab) => openOverlay(tab || 'modules')}
             />
           )}
 
@@ -1351,6 +1475,10 @@ export default function App() {
               onToggleAutoCleanMods={(enabled) =>
                 setJavaSettings((prev) => ({ ...prev, autoCleanMods: enabled }))
               }
+              onUpdateModule={handleUpdateModule}
+              onResetModulePositions={handleResetModulePositions}
+              onOpenOpsidianSettings={() => openOverlay('settings')}
+              onOpenModulesOverlay={() => openOverlay('modules')}
             />
           )}
 
