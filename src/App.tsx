@@ -27,6 +27,7 @@ import {
   getResolvedJvmArgs,
   GITHUB_REPO_URL,
   LOADER_LABELS,
+  MC_UI_THEMES,
   NEWS_ITEMS,
 } from './lib/constants';
 import {
@@ -189,6 +190,12 @@ export default function App() {
       window.history.replaceState({}, '', '/');
     }
   }, []);
+
+  useEffect(() => {
+    if (typeof document !== 'undefined') {
+      document.documentElement.dataset.uiTheme = javaSettings.mcUiTheme || 'obsidian_emerald';
+    }
+  }, [javaSettings.mcUiTheme]);
 
   useEffect(() => {
     const onKeyDown = (e: KeyboardEvent) => {
@@ -1005,13 +1012,19 @@ export default function App() {
   };
 
   return (
-    <div className="relative min-h-screen bg-[#07090b] text-[#f0f4f3] flex flex-col overflow-x-hidden">
-      {/* Subtle Ambient Obsidian Aurora Backdrop */}
+    <div
+      className="relative min-h-screen text-[#f0f4f3] flex flex-col overflow-x-hidden transition-colors duration-300"
+      style={{ backgroundColor: 'var(--ops-bg)' }}
+    >
+      {/* Subtle Ambient Theme Aurora Backdrop */}
       <div aria-hidden="true" className="pointer-events-none fixed inset-0 z-0 overflow-hidden">
-        <div className="animate-aurora absolute -top-40 left-1/4 h-[520px] w-[520px] rounded-full bg-emerald-500/8 blur-[120px]" />
         <div
-          className="animate-aurora absolute bottom-0 right-1/6 h-[460px] w-[460px] rounded-full bg-violet-600/10 blur-[120px]"
-          style={{ animationDelay: '-6s' }}
+          className="animate-aurora absolute -top-40 left-1/4 h-[520px] w-[520px] rounded-full blur-[120px] transition-colors duration-500"
+          style={{ backgroundColor: 'var(--ops-aurora-1)' }}
+        />
+        <div
+          className="animate-aurora absolute bottom-0 right-1/6 h-[460px] w-[460px] rounded-full blur-[120px] transition-colors duration-500"
+          style={{ backgroundColor: 'var(--ops-aurora-2)', animationDelay: '-6s' }}
         />
       </div>
 
@@ -1188,9 +1201,10 @@ export default function App() {
               uiTheme={javaSettings.mcUiTheme || 'obsidian_emerald'}
               lang={lang}
               onChangeLang={setLang}
-              onChangeUiTheme={(theme) =>
-                setJavaSettings((prev) => ({ ...prev, mcUiTheme: theme }))
-              }
+              onChangeUiTheme={(theme) => {
+                setJavaSettings((prev) => ({ ...prev, mcUiTheme: theme }));
+                showToast(`Đã áp dụng chủ đề ${MC_UI_THEMES[theme]?.label || theme} cho toàn bộ sảnh & giao diện MC`);
+              }}
               onNavigate={setActiveView}
               onOpenDownloadPage={openDownloadPage}
               onOpenCrashAnalyzer={() => setCrashOpen(true)}

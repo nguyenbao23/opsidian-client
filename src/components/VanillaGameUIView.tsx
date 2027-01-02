@@ -933,11 +933,16 @@ export function VanillaGameUIView({
 
       {/* Theme Picker */}
       <section className="space-y-3">
-        <div className="flex items-center gap-2">
-          <Palette className="h-4 w-4 text-emerald-400" />
-          <h2 className="font-display text-lg font-semibold text-[#f0f4f3]">
-            {t.mc.themeHeading}
-          </h2>
+        <div className="flex flex-wrap items-center justify-between gap-2">
+          <div className="flex items-center gap-2">
+            <Palette className="h-4 w-4 text-emerald-400" />
+            <h2 className="font-display text-lg font-semibold text-[#f0f4f3]">
+              Chủ đề giao diện Sảnh & Minecraft Vanilla
+            </h2>
+          </div>
+          <span className="text-xs text-[#879ba0]">
+            Tự động đổi màu toàn bộ sảnh launcher và menu game
+          </span>
         </div>
 
         <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3.5">
@@ -950,18 +955,33 @@ export function VanillaGameUIView({
                 type="button"
                 onClick={() => onChangeUiTheme(key)}
                 className={`ops-card-hover text-left rounded-xl border p-4 space-y-2 transition-colors ${
-                  active ? 'bg-[#121c1d]' : 'border-[#202831] bg-[#0f1317] hover:border-[#334252]'
+                  active ? '' : 'border-[#202831] bg-[#0f1317] hover:border-[#334252]'
                 }`}
-                style={active ? { borderColor: themeOption.accent } : undefined}
+                style={
+                  active
+                    ? {
+                        borderColor: themeOption.accent,
+                        backgroundColor: themeOption.buttonBg,
+                      }
+                    : undefined
+                }
               >
-                <div className="flex items-center gap-2.5">
-                  <span
-                    className="h-5 w-5 rounded-full shrink-0"
-                    style={{ background: `linear-gradient(135deg, ${themeOption.accent}, ${themeOption.accentSecondary})` }}
-                  />
-                  <span className="font-display text-sm font-semibold text-[#f0f4f3]">
-                    {themeOption.label}
-                  </span>
+                <div className="flex items-center justify-between gap-2">
+                  <div className="flex items-center gap-2.5 min-w-0">
+                    <span
+                      className="h-5 w-5 rounded-full shrink-0"
+                      style={{ background: `linear-gradient(135deg, ${themeOption.accent}, ${themeOption.accentSecondary})` }}
+                    />
+                    <span className="font-display text-sm font-semibold text-[#f0f4f3] truncate">
+                      {themeOption.label}
+                    </span>
+                  </div>
+                  {active && (
+                    <Check
+                      className="h-4 w-4 shrink-0"
+                      style={{ color: themeOption.accent }}
+                    />
+                  )}
                 </div>
                 <p className="text-xs text-[#879ba0] leading-relaxed">{themeOption.description}</p>
               </button>

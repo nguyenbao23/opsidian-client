@@ -1,10 +1,11 @@
-import { useId } from 'react';
+import { useId, type CSSProperties } from 'react';
 
 interface OpsidianLogoProps {
   className?: string;
+  style?: CSSProperties;
 }
 
-export function OpsidianLogo({ className = 'h-9 w-9' }: OpsidianLogoProps) {
+export function OpsidianLogo({ className = 'h-9 w-9', style }: OpsidianLogoProps) {
   const uid = useId().replace(/:/g, '');
   const shellTopId = `ops-st-${uid}`;
   const shellLeftId = `ops-sl-${uid}`;
@@ -21,6 +22,7 @@ export function OpsidianLogo({ className = 'h-9 w-9' }: OpsidianLogoProps) {
       fill="none"
       aria-hidden="true"
       className={className}
+      style={style}
     >
       <defs>
         <linearGradient id={shellTopId} x1="57" y1="26" x2="455" y2="256" gradientUnits="userSpaceOnUse">

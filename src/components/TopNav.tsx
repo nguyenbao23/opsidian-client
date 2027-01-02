@@ -113,7 +113,10 @@ export function TopNav({
   ];
 
   return (
-    <header className="sticky top-0 z-30 w-full bg-[#090c10]/92 backdrop-blur-md border-b border-[#1b242f]">
+    <header
+      className="sticky top-0 z-30 w-full backdrop-blur-md border-b transition-colors duration-300"
+      style={{ backgroundColor: 'var(--ops-header)', borderColor: 'var(--ops-border)' }}
+    >
       {/* Primary Brand & Quick Utility Bar */}
       <div className="max-w-[1440px] mx-auto px-4 sm:px-6 lg:px-8 h-14 flex items-center justify-between gap-3">
         <button
@@ -121,7 +124,10 @@ export function TopNav({
           onClick={() => onSelectView('home')}
           className="group flex items-center gap-2.5 shrink-0 rounded-lg focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-emerald-500"
         >
-          <OpsidianLogo className="h-9 w-9 shrink-0 rounded-xl shadow-[0_0_16px_rgba(52,211,153,0.18)] transition-transform duration-200 group-hover:scale-105 group-hover:shadow-[0_0_22px_rgba(168,85,247,0.3)]" />
+          <OpsidianLogo
+            className="h-9 w-9 shrink-0 rounded-xl transition-transform duration-200 group-hover:scale-105"
+            style={{ boxShadow: '0 0 18px var(--ops-logo-glow)' }}
+          />
           <span className="font-display text-base sm:text-lg font-extrabold tracking-tight text-[#f3f7f6] whitespace-nowrap">
             Opsidian Client
           </span>
@@ -313,7 +319,8 @@ export function TopNav({
       {/* Horizontal Top Tabs Row */}
       <nav
         aria-label="Navigation"
-        className="border-t border-[#161e27] bg-[#070a0e]/85"
+        className="border-t transition-colors duration-300"
+        style={{ backgroundColor: 'var(--ops-nav)', borderColor: 'var(--ops-border-soft)' }}
       >
         <div className="max-w-[1440px] mx-auto px-3 sm:px-6 lg:px-8 flex items-center gap-1 overflow-x-auto no-scrollbar">
           {navItems.map((item) => {

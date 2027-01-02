@@ -9,23 +9,141 @@
 }
 
 @layer base {
-  :root {
+  :root,
+  :root[data-ui-theme="obsidian_emerald"] {
     color-scheme: dark;
+    --ops-bg: #07090b;
+    --ops-header: rgba(9, 12, 16, 0.92);
+    --ops-nav: rgba(7, 10, 14, 0.85);
+    --ops-border: #1b242f;
+    --ops-border-soft: #161e27;
+    --ops-scrollbar-track: #0b0f12;
+    --ops-scrollbar-thumb: #293338;
+    --ops-scrollbar-thumb-hover: #3a4950;
+    --ops-accent: #10b981;
+    --ops-accent-2: #8b5cf6;
+    --ops-aurora-1: rgba(16, 185, 129, 0.09);
+    --ops-aurora-2: rgba(139, 92, 246, 0.11);
+    --ops-logo-glow: rgba(52, 211, 153, 0.22);
+    --ops-logo-glow-hover: rgba(168, 85, 247, 0.34);
+  }
+
+  :root[data-ui-theme="midnight_violet"] {
+    --ops-bg: #090612;
+    --ops-header: rgba(14, 9, 26, 0.92);
+    --ops-nav: rgba(10, 7, 20, 0.88);
+    --ops-border: #2a1e47;
+    --ops-border-soft: #211738;
+    --ops-scrollbar-track: #0e091b;
+    --ops-scrollbar-thumb: #3c2a63;
+    --ops-scrollbar-thumb-hover: #533c88;
+    --ops-accent: #a855f7;
+    --ops-accent-2: #38bdf8;
+    --ops-aurora-1: rgba(168, 85, 247, 0.16);
+    --ops-aurora-2: rgba(56, 189, 248, 0.12);
+    --ops-logo-glow: rgba(168, 85, 247, 0.32);
+    --ops-logo-glow-hover: rgba(56, 189, 248, 0.38);
+
+    --color-emerald-50: #faf5ff;
+    --color-emerald-100: #f3e8ff;
+    --color-emerald-200: #e9d5ff;
+    --color-emerald-300: #d8b4fe;
+    --color-emerald-400: #c084fc;
+    --color-emerald-500: #b26cf8;
+    --color-emerald-600: #9333ea;
+    --color-emerald-700: #7e22ce;
+    --color-emerald-800: #6b21a8;
+    --color-emerald-900: #581c87;
+    --color-emerald-950: #2e1065;
+
+    --color-violet-300: #7dd3fc;
+    --color-violet-400: #38bdf8;
+    --color-violet-500: #0ea5e9;
+    --color-violet-600: #0284c7;
+  }
+
+  :root[data-ui-theme="crimson_nether"] {
+    --ops-bg: #110608;
+    --ops-header: rgba(24, 9, 13, 0.92);
+    --ops-nav: rgba(18, 7, 10, 0.88);
+    --ops-border: #3d1822;
+    --ops-border-soft: #2e121a;
+    --ops-scrollbar-track: #16080b;
+    --ops-scrollbar-thumb: #592330;
+    --ops-scrollbar-thumb-hover: #7a2f40;
+    --ops-accent: #f43f5e;
+    --ops-accent-2: #fb923c;
+    --ops-aurora-1: rgba(244, 63, 94, 0.16);
+    --ops-aurora-2: rgba(251, 146, 60, 0.12);
+    --ops-logo-glow: rgba(244, 63, 94, 0.34);
+    --ops-logo-glow-hover: rgba(251, 146, 60, 0.38);
+
+    --color-emerald-50: #fff1f2;
+    --color-emerald-100: #ffe4e6;
+    --color-emerald-200: #fecdd3;
+    --color-emerald-300: #fda4af;
+    --color-emerald-400: #fb7185;
+    --color-emerald-500: #f85a73;
+    --color-emerald-600: #e11d48;
+    --color-emerald-700: #be123c;
+    --color-emerald-800: #9f1239;
+    --color-emerald-900: #881337;
+    --color-emerald-950: #4c0519;
+
+    --color-violet-300: #fdba74;
+    --color-violet-400: #fb923c;
+    --color-violet-500: #f97316;
+    --color-violet-600: #ea580c;
+  }
+
+  :root[data-ui-theme="frost_diamond"] {
+    --ops-bg: #040b12;
+    --ops-header: rgba(6, 15, 24, 0.92);
+    --ops-nav: rgba(5, 12, 20, 0.88);
+    --ops-border: #173046;
+    --ops-border-soft: #122638;
+    --ops-scrollbar-track: #07121c;
+    --ops-scrollbar-thumb: #1f415d;
+    --ops-scrollbar-thumb-hover: #2c5b82;
+    --ops-accent: #22d3ee;
+    --ops-accent-2: #60a5fa;
+    --ops-aurora-1: rgba(34, 211, 238, 0.14);
+    --ops-aurora-2: rgba(96, 165, 250, 0.13);
+    --ops-logo-glow: rgba(34, 211, 238, 0.3);
+    --ops-logo-glow-hover: rgba(96, 165, 250, 0.38);
+
+    --color-emerald-50: #ecfeff;
+    --color-emerald-100: #cffafe;
+    --color-emerald-200: #a5f3fc;
+    --color-emerald-300: #67e8f9;
+    --color-emerald-400: #22d3ee;
+    --color-emerald-500: #06b6d4;
+    --color-emerald-600: #0891b2;
+    --color-emerald-700: #0e7490;
+    --color-emerald-800: #155e75;
+    --color-emerald-900: #164e63;
+    --color-emerald-950: #083344;
+
+    --color-violet-300: #93c5fd;
+    --color-violet-400: #60a5fa;
+    --color-violet-500: #3b82f6;
+    --color-violet-600: #2563eb;
   }
 
   html,
   body {
-    background-color: #07090b;
+    background-color: var(--ops-bg);
     color: #f0f4f3;
     font-family: "Plus Jakarta Sans", system-ui, sans-serif;
     -webkit-font-smoothing: antialiased;
     -moz-osx-font-smoothing: grayscale;
     overflow-x: hidden;
+    transition: background-color 0.28s ease;
   }
 
   * {
     scrollbar-width: thin;
-    scrollbar-color: #293338 #0b0f12;
+    scrollbar-color: var(--ops-scrollbar-thumb) var(--ops-scrollbar-track);
   }
 
   *::-webkit-scrollbar {
@@ -34,24 +152,24 @@
   }
 
   *::-webkit-scrollbar-track {
-    background: #0b0f12;
+    background: var(--ops-scrollbar-track);
   }
 
   *::-webkit-scrollbar-thumb {
-    background: #293338;
+    background: var(--ops-scrollbar-thumb);
     border-radius: 9999px;
   }
 
   *::-webkit-scrollbar-thumb:hover {
-    background: #3a4950;
+    background: var(--ops-scrollbar-thumb-hover);
   }
 
   input[type="range"].emerald-slider {
-    accent-color: #10b981;
+    accent-color: var(--ops-accent);
   }
 
   input[type="range"].obsidian-slider {
-    accent-color: #8b5cf6;
+    accent-color: var(--ops-accent-2);
   }
 
   /* Custom Sword Cursor on fine-pointer desktop devices when enabled */
