@@ -384,7 +384,7 @@ jobs:
                   .run(tauri::generate_context!())
                   .expect("error while running tauri application");
           }
-'@
+          '@
           Set-Content -Path "src-tauri/src/lib.rs" -Value $rustCode -Encoding UTF8
 
       - name: Build Tauri EXE
