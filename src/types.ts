@@ -79,6 +79,9 @@ export interface ClientUpdateInfo {
   latestVersion: string;
   hasUpdate: boolean;
   updateReason?: 'release' | 'asset' | 'commit' | 'none';
+  versionCompare?: -1 | 0 | 1;
+  isAssetNewer?: boolean;
+  canAutoUpdate?: boolean;
   hasAssetUpdate?: boolean;
   hasRepoCommitUpdate?: boolean;
   assetUpdatedAt?: string;

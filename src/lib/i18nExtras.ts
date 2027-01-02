@@ -17,6 +17,8 @@ export const EXTRA_VI_TO_EN: Record<string, string> = {
   'Bật/tắt âm thanh chém': 'Toggle sword swing sound',
   'Âm thanh chém': 'Swing sound',
   'Trang tải (GitHub)': 'Download page (GitHub)',
+  'Đã là phiên bản mới nhất': 'Already up to date',
+  'Tải lại (.exe)': 'Redownload (.exe)',
 
   // Crash Analyzer
   'Phân tích Crash Log Minecraft': 'Minecraft Crash Log Analyzer',
@@ -1052,5 +1054,6 @@ export const LOCALE_OVERRIDES: Partial<Record<LanguageCode, Record<string, strin
     'Không tìm thấy module nào phù hợp.': 'Модули не найдены.',
     'Đang chờ cửa sổ Minecraft mở...': 'Ожидание открытия окна Minecraft...',
     'Cửa sổ Minecraft đã mở!': 'Окно Minecraft открыто!',
+    'Đã là phiên bản mới nhất': 'Установлена последняя версия',
   },
 };

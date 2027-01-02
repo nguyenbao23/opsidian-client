@@ -117,7 +117,7 @@ function parseSemverParts(ver: string): number[] {
     .map((n) => Number.parseInt(n, 10) || 0);
 }
 
-function compareSemver(a: string, b: string): number {
+export function compareSemver(a: string, b: string): number {
   const pa = parseSemverParts(a);
   const pb = parseSemverParts(b);
   const len = Math.max(pa.length, pb.length);
@@ -173,6 +173,9 @@ const GITHUB_BASELINE_KEY = 'opsidian_gh_update_state_v1';
 
 interface GithubUpdateBaseline {
   lastAssetFingerprint?: string;
+  lastAssetUpdatedAt?: string;
+  lastReleaseTag?: string;
+  lastAppVersion?: string;
   lastCommitSha?: string;
   lastCheckedAt?: string;
 }
@@ -202,6 +205,9 @@ export function acknowledgeGithubUpdateBaseline(info: ClientUpdateInfo): void {
   const prev = readGithubBaseline();
   writeGithubBaseline({
     lastAssetFingerprint: info.assetFingerprint || prev.lastAssetFingerprint,
+    lastAssetUpdatedAt: info.assetUpdatedAt || prev.lastAssetUpdatedAt,
+    lastReleaseTag: info.latestVersion || prev.lastReleaseTag,
+    lastAppVersion: info.currentVersion || prev.lastAppVersion,
     lastCommitSha: info.latestCommitSha || prev.lastCommitSha,
     lastCheckedAt: new Date().toISOString(),
   });
@@ -300,6 +306,9 @@ export async function checkClientUpdate(
           latestVersion: currentVersion,
           hasUpdate: hasRepoCommitUpdate,
           updateReason: hasRepoCommitUpdate ? 'commit' : 'none',
+          versionCompare: 0,
+          isAssetNewer: false,
+          canAutoUpdate: false,
           hasRepoCommitUpdate,
           latestCommitSha,
           latestCommitShort,
@@ -333,6 +342,9 @@ export async function checkClientUpdate(
         latestVersion: currentVersion,
         hasUpdate: hasRepoCommitUpdate,
         updateReason: hasRepoCommitUpdate ? 'commit' : 'none',
+        versionCompare: 0,
+        isAssetNewer: false,
+        canAutoUpdate: false,
         hasRepoCommitUpdate,
         latestCommitSha,
         latestCommitShort,
@@ -369,7 +381,9 @@ export async function checkClientUpdate(
 
     const rawTag = String(data.tag_name || data.name || currentVersion).trim();
     const latestVersion = rawTag.replace(/^v/i, '') || currentVersion;
-    const hasVersionBump = compareSemver(latestVersion, currentVersion) > 0;
+    const rawCmp = compareSemver(latestVersion, currentVersion);
+    const versionCompare: -1 | 0 | 1 = rawCmp > 0 ? 1 : rawCmp < 0 ? -1 : 0;
+    const hasVersionBump = versionCompare > 0;
     const assets = Array.isArray(data.assets) ? data.assets : [];
     const exeAsset =
       assets.find(
@@ -384,16 +398,66 @@ export async function checkClientUpdate(
     const assetFingerprint = exeAsset
       ? `${exeAsset.id || ''}:${exeAsset.updated_at || ''}:${exeAsset.size || 0}:${exeAsset.digest || ''}`
       : undefined;
-    const hasAssetUpdate = Boolean(
-      assetFingerprint &&
-        baseline.lastAssetFingerprint &&
-        baseline.lastAssetFingerprint !== assetFingerprint
+    const remoteUpdatedMs = exeAsset?.updated_at ? Date.parse(exeAsset.updated_at) : 0;
+    const baselineUpdatedMs = baseline.lastAssetUpdatedAt
+      ? Date.parse(baseline.lastAssetUpdatedAt)
+      : 0;
+    const validRemoteMs = Number.isFinite(remoteUpdatedMs) ? remoteUpdatedMs : 0;
+    const validBaselineMs = Number.isFinite(baselineUpdatedMs) ? baselineUpdatedMs : 0;
+
+    // Refresh baseline silently if app was upgraded past previous baseline or baseline lacks tag/timestamp metadata
+    const appUpgradedSinceBaseline = Boolean(
+      baseline.lastAppVersion && compareSemver(currentVersion, baseline.lastAppVersion) > 0
+    );
+    const baselineMatchesReleaseTag = Boolean(
+      baseline.lastReleaseTag && compareSemver(latestVersion, baseline.lastReleaseTag) === 0
     );
 
-    // Save initial baseline snapshot on the very first successful check so future overwrites trigger alerts
-    if (!baseline.lastAssetFingerprint || !baseline.lastCommitSha) {
+    const hasSameTagNewerAsset = Boolean(
+      versionCompare === 0 &&
+        exeAsset?.browser_download_url &&
+        assetFingerprint &&
+        !appUpgradedSinceBaseline &&
+        baselineMatchesReleaseTag &&
+        baseline.lastAssetFingerprint &&
+        baseline.lastAssetFingerprint !== assetFingerprint &&
+        validBaselineMs > 0 &&
+        validRemoteMs > validBaselineMs
+    );
+
+    const isAssetNewer =
+      versionCompare < 0
+        ? false
+        : versionCompare > 0
+          ? Boolean(exeAsset?.browser_download_url)
+          : hasSameTagNewerAsset;
+
+    const hasAssetUpdate = versionCompare === 0 && hasSameTagNewerAsset;
+    const canAutoUpdate = Boolean(
+      exeAsset?.browser_download_url && (hasVersionBump || hasAssetUpdate)
+    );
+
+    // Save/refresh baseline snapshot so future older builds or tag mismatches never trigger fake updates
+    if (
+      !baseline.lastAssetFingerprint ||
+      !baseline.lastAssetUpdatedAt ||
+      !baseline.lastReleaseTag ||
+      !baseline.lastAppVersion ||
+      !baseline.lastCommitSha ||
+      appUpgradedSinceBaseline ||
+      versionCompare < 0
+    ) {
       writeGithubBaseline({
-        lastAssetFingerprint: baseline.lastAssetFingerprint || assetFingerprint,
+        lastAssetFingerprint: appUpgradedSinceBaseline
+          ? assetFingerprint
+          : baseline.lastAssetFingerprint || assetFingerprint,
+        lastAssetUpdatedAt: appUpgradedSinceBaseline
+          ? exeAsset?.updated_at
+          : baseline.lastAssetUpdatedAt || exeAsset?.updated_at,
+        lastReleaseTag: appUpgradedSinceBaseline
+          ? latestVersion
+          : baseline.lastReleaseTag || latestVersion,
+        lastAppVersion: currentVersion,
         lastCommitSha: baseline.lastCommitSha || latestCommitSha,
         lastCheckedAt: new Date().toISOString(),
       });
@@ -414,6 +478,9 @@ export async function checkClientUpdate(
       latestVersion,
       hasUpdate,
       updateReason,
+      versionCompare,
+      isAssetNewer,
+      canAutoUpdate,
       hasAssetUpdate,
       hasRepoCommitUpdate,
       assetUpdatedAt: exeAsset?.updated_at,

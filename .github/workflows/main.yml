@@ -1,4 +1,4 @@
-name: Build & Release Opsidian Client v1.1.0 EXE
+name: Build & Release Opsidian Client EXE
 
 on:
   push:
@@ -33,26 +33,52 @@ jobs:
           bun install
           bun run build
 
-      - name: Setup Tauri v1.1.0, App Icon & Full Rust Backend
+      - name: Read App Version
+        id: appver
         shell: pwsh
         run: |
+          $ver = "1.2.0"
+          if (Test-Path "src/lib/constants.ts") {
+            $m = Select-String -Path "src/lib/constants.ts" -Pattern "APP_VERSION\s*=\s*'([^']+)'" | Select-Object -First 1
+            if ($m -and $m.Matches.Groups[1].Value) {
+              $ver = $m.Matches.Groups[1].Value.Trim()
+            }
+          }
+          Add-Content -Path $env:GITHUB_OUTPUT -Value "version=$ver" -Encoding utf8
+          Add-Content -Path $env:GITHUB_OUTPUT -Value "tag=v$ver" -Encoding utf8
+          Write-Host "Resolved Opsidian Client version: v$ver"
+
+      - name: Setup Tauri v${{ steps.appver.outputs.version }}, App Icon & Full Rust Backend
+        shell: pwsh
+        run: |
+          $appVersion = "${{ steps.appver.outputs.version }}"
+          if ([string]::IsNullOrWhiteSpace($appVersion)) { $appVersion = "1.2.0" }
           bun add -d @tauri-apps/cli@latest
           if (-Not (Test-Path "src-tauri")) {
             bunx tauri init --ci --app-name "Opsidian Client" --window-title "Opsidian Client" --frontend-dist "../dist" --dev-url "http://localhost:5173"
             (Get-Content src-tauri/tauri.conf.json) `
               -replace 'com\.tauri\.dev', 'com.opsidian.client' `
-              -replace '"version": "0\.1\.0"', '"version": "1.1.0"' `
               -replace '"bun build"', '"bun run build"' | Set-Content src-tauri/tauri.conf.json
           }
 
-          # Ensure withGlobalTauri & bundled 3D Minecraft version backgrounds
+          # Always sync version, withGlobalTauri & bundled 3D Minecraft version backgrounds
           $confPath = "src-tauri/tauri.conf.json"
           $conf = Get-Content $confPath -Raw | ConvertFrom-Json
+          $conf | Add-Member -NotePropertyName version -NotePropertyValue $appVersion -Force
+          $conf | Add-Member -NotePropertyName productName -NotePropertyValue "Opsidian Client" -Force
+          $conf | Add-Member -NotePropertyName identifier -NotePropertyValue "com.opsidian.client" -Force
           if (-Not $conf.app) { $conf | Add-Member -NotePropertyName app -NotePropertyValue ([pscustomobject]@{}) }
           $conf.app | Add-Member -NotePropertyName withGlobalTauri -NotePropertyValue $true -Force
           if (-Not $conf.bundle) { $conf | Add-Member -NotePropertyName bundle -NotePropertyValue ([pscustomobject]@{}) }
           $conf.bundle | Add-Member -NotePropertyName resources -NotePropertyValue @("resources/**/*") -Force
           $conf | ConvertTo-Json -Depth 12 | Set-Content $confPath -Encoding UTF8
+
+          $cargoPath = "src-tauri/Cargo.toml"
+          if (Test-Path $cargoPath) {
+            $cargoText = Get-Content $cargoPath -Raw
+            $cargoText = [regex]::Replace($cargoText, '(?m)^version\s*=\s*"[^"]+"', ('version = "' + $appVersion + '"'), 1)
+            Set-Content -Path $cargoPath -Value $cargoText -Encoding UTF8
+          }
 
           $bgDest = "src-tauri/resources/mc-backgrounds"
           New-Item -ItemType Directory -Force -Path $bgDest | Out-Null
@@ -143,7 +169,8 @@ jobs:
 
           function Emit-Progress {
             param([string]$Stage, [int]$Pct, [string]$Msg)
-            Write-Output ("PROGRESS|{0}|{1}|{2}" -f $Stage, $Pct, $Msg)
+            [Console]::Out.WriteLine(("PROGRESS|{0}|{1}|{2}" -f $Stage, $Pct, $Msg))
+            [Console]::Out.Flush()
           }
 
           function Write-Utf8NoBom {
@@ -1004,8 +1031,8 @@ jobs:
                       $kept += $pTrim
                     }
                   }
-                  if ($packFormat -ge 4 -and -Not ($kept -contains '"vanilla"')) { $kept = @('"vanilla"') + $kept }
-                  $kept += $packEntry
+                  if ($packFormat -ge 4 -and -Not ($kept -contains '"vanilla"')) { $kept = @(@('"vanilla"') + @($kept)) }
+                  $kept = @($kept) + @($packEntry)
                   $lines += ("resourcePacks:[" + ($kept -join ",") + "]")
                 } else {
                   $lines += $line
@@ -1183,7 +1210,13 @@ jobs:
               }
 
               if ($dlItems.Count -gt 0) {
-                $addedCount = Invoke-ParallelDownloads -Items $dlItems.ToArray() -Throttle 8 -Stage "java" -PctStart 85 -PctEnd 89 -Label "Downloading HUD modules" -ReportEvery 1
+                $hudDlRaw = Invoke-ParallelDownloads -Items $dlItems.ToArray() -Throttle 8 -Stage "java" -PctStart 85 -PctEnd 89 -Label "Downloading HUD modules" -ReportEvery 1
+                $addedCount = 0
+                foreach ($v in @($hudDlRaw)) {
+                  $tmpN = 0
+                  if ($v -is [int] -or $v -is [long]) { $addedCount = [int]$v }
+                  elseif ([int]::TryParse([string]$v, [ref]$tmpN)) { $addedCount = $tmpN }
+                }
               }
             }
 
@@ -1507,7 +1540,14 @@ jobs:
 
           if ($missingMods.Count -gt 0) {
             Emit-Progress "java" 80 "Fast-downloading $($missingMods.Count) mods in parallel..."
-            $downloadedMods += (Invoke-ParallelDownloads -Items $missingMods.ToArray() -Throttle 8 -Stage "java" -PctStart 80 -PctEnd 84 -Label "Downloading mods" -ReportEvery 2)
+            $dlModsRaw = Invoke-ParallelDownloads -Items $missingMods.ToArray() -Throttle 8 -Stage "java" -PctStart 80 -PctEnd 84 -Label "Downloading mods" -ReportEvery 2
+            $dlModsCount = 0
+            foreach ($v in @($dlModsRaw)) {
+              $tmpN = 0
+              if ($v -is [int] -or $v -is [long]) { $dlModsCount = [int]$v }
+              elseif ([int]::TryParse([string]$v, [ref]$tmpN)) { $dlModsCount = $tmpN }
+            }
+            $downloadedMods = [int]$downloadedMods + $dlModsCount
           }
 
           # 7. Tune options.txt, Sodium config, Smooth 3D Opsidian UI Pack & cached HUD modules
@@ -2491,7 +2531,7 @@ jobs:
               }
               cmd.arg(format!("-Djava.library.path={}", natives_dir))
                   .arg("-Dminecraft.launcher.brand=OpsidianClient")
-                  .arg("-Dminecraft.launcher.version=1.1.0")
+                  .arg(format!("-Dminecraft.launcher.version={}", env!("CARGO_PKG_VERSION")))
                   .arg("-cp")
                   .arg(&classpath)
                   .arg(main_class)
@@ -2664,36 +2704,94 @@ jobs:
               );
           }
 
+          fn parse_semver_parts(ver: &str) -> Vec<u32> {
+              ver.trim()
+                  .trim_start_matches(|c| c == 'v' || c == 'V')
+                  .split(|c: char| !c.is_ascii_digit())
+                  .filter(|s| !s.is_empty())
+                  .filter_map(|s| s.parse::<u32>().ok())
+                  .collect()
+          }
+
+          fn compare_semver_str(a: &str, b: &str) -> std::cmp::Ordering {
+              let pa = parse_semver_parts(a);
+              let pb = parse_semver_parts(b);
+              let len = pa.len().max(pb.len());
+              for i in 0..len {
+                  let da = pa.get(i).copied().unwrap_or(0);
+                  let db = pb.get(i).copied().unwrap_or(0);
+                  if da != db {
+                      return da.cmp(&db);
+                  }
+              }
+              std::cmp::Ordering::Equal
+          }
+
           fn self_update_sync(
               app: &tauri::AppHandle,
               download_url: Option<String>,
               file_name: Option<String>,
-              _version: Option<String>,
+              version: Option<String>,
+              current_version: Option<String>,
+              _asset_updated_at: Option<String>,
           ) -> Result<String, String> {
+              let running_ver = current_version
+                  .as_deref()
+                  .map(|s| s.trim())
+                  .filter(|s| !s.is_empty())
+                  .unwrap_or(env!("CARGO_PKG_VERSION"))
+                  .to_string();
+              let mut target_ver = version.unwrap_or_default().trim().to_string();
               let mut url = download_url.unwrap_or_default().trim().to_string();
               let mut fname = file_name
                   .unwrap_or_default()
                   .replace(['\\', '/', ':', '*', '?', '"', '<', '>', '|'], "_");
 
+              if !target_ver.is_empty()
+                  && compare_semver_str(&target_ver, &running_ver) == std::cmp::Ordering::Less
+              {
+                  return Err(format!(
+                      "Đã chặn cập nhật ngược: bản trên GitHub (v{}) cũ hơn phiên bản đang chạy (v{}).",
+                      target_ver.trim_start_matches(|c| c == 'v' || c == 'V'),
+                      running_ver.trim_start_matches(|c| c == 'v' || c == 'V')
+                  ));
+              }
+
               emit_update_progress(app, "downloading", 10, "Đang kiểm tra tệp cài đặt mới nhất trên GitHub...");
 
-              if url.is_empty() {
+              if url.is_empty() || target_ver.is_empty() {
                   let api_ps = "[Net.ServicePointManager]::SecurityProtocol=[Net.SecurityProtocolType]::Tls12; \
                       $r=Invoke-RestMethod -Uri 'https://api.github.com/repos/nguyenbao23/opsidian-client/releases/latest' -Headers @{'User-Agent'='OpsidianClient/1.2.0'}; \
                       $a=$r.assets | Where-Object { $_.name -like '*.exe' } | Select-Object -First 1; \
-                      if ($a) { Write-Output ($a.browser_download_url + '|' + $a.name) }";
+                      if ($a) { Write-Output ($a.browser_download_url + '|' + $a.name + '|' + $r.tag_name + '|' + $a.updated_at) }";
                   let out = Command::new("powershell")
                       .args(["-NoProfile", "-ExecutionPolicy", "Bypass", "-Command", api_ps])
                       .creation_flags(CREATE_NO_WINDOW)
                       .output()
                       .map_err(|e| format!("Không thể kết nối GitHub: {}", e))?;
                   let line = String::from_utf8_lossy(&out.stdout).trim().to_string();
-                  if let Some((u, n)) = line.split_once('|') {
-                      url = u.trim().to_string();
+                  let parts: Vec<&str> = line.split('|').collect();
+                  if parts.len() >= 2 {
+                      if url.is_empty() {
+                          url = parts[0].trim().to_string();
+                      }
                       if fname.is_empty() {
-                          fname = n.trim().to_string();
+                          fname = parts[1].trim().to_string();
+                      }
+                      if target_ver.is_empty() && parts.len() >= 3 {
+                          target_ver = parts[2].trim().to_string();
                       }
                   }
+              }
+
+              if !target_ver.is_empty()
+                  && compare_semver_str(&target_ver, &running_ver) == std::cmp::Ordering::Less
+              {
+                  return Err(format!(
+                      "Đã chặn cập nhật ngược: bản trên GitHub (v{}) cũ hơn phiên bản đang chạy (v{}).",
+                      target_ver.trim_start_matches(|c| c == 'v' || c == 'V'),
+                      running_ver.trim_start_matches(|c| c == 'v' || c == 'V')
+                  ));
               }
 
               if url.is_empty() {
@@ -2744,11 +2842,17 @@ jobs:
               let current_exe = std::env::current_exe()
                   .map(|p| p.to_string_lossy().to_string())
                   .unwrap_or_default();
+              let current_pid = std::process::id();
 
               let helper_ps = temp_dir.join("run-update.ps1");
               let helper_body = format!(
                   "\u{feff}$ErrorActionPreference='SilentlyContinue'\r\n\
-                   Start-Sleep -Milliseconds 1500\r\n\
+                   $targetPid = {pid}\r\n\
+                   for ($i = 0; $i -lt 25; $i++) {{\r\n\
+                     if (-Not (Get-Process -Id $targetPid -ErrorAction SilentlyContinue)) {{ break }}\r\n\
+                     Start-Sleep -Milliseconds 300\r\n\
+                   }}\r\n\
+                   Start-Sleep -Milliseconds 600\r\n\
                    $installer = '{inst}'\r\n\
                    $appExe = '{exe}'\r\n\
                    if (Test-Path $installer) {{\r\n\
@@ -2757,9 +2861,31 @@ jobs:
                        Start-Process -FilePath $installer -Wait\r\n\
                      }}\r\n\
                    }}\r\n\
-                   if ($appExe -and (Test-Path $appExe)) {{\r\n\
+                   # Clear only stale WebView2 HTTP/code cache (keeps localStorage, accounts, mods & profiles)\r\n\
+                   $wvRoots = @(\r\n\
+                     (Join-Path $env:LOCALAPPDATA 'com.opsidian.client\\EBWebView\\Default'),\r\n\
+                     (Join-Path $env:APPDATA 'com.opsidian.client\\EBWebView\\Default')\r\n\
+                   )\r\n\
+                   foreach ($r in $wvRoots) {{\r\n\
+                     foreach ($sub in @('Cache', 'Code Cache', 'GPUCache', 'Service Worker')) {{\r\n\
+                       $p = Join-Path $r $sub\r\n\
+                       if (Test-Path $p) {{ Remove-Item -Recurse -Force $p -ErrorAction SilentlyContinue }}\r\n\
+                     }}\r\n\
+                   }}\r\n\
+                   # Prefer the newly installed executable instead of relaunching an old standalone copy\r\n\
+                   $candidates = @(\r\n\
+                     (Join-Path $env:LOCALAPPDATA 'Opsidian Client\\Opsidian Client.exe'),\r\n\
+                     (Join-Path $env:LOCALAPPDATA 'Programs\\Opsidian Client\\Opsidian Client.exe'),\r\n\
+                     (Join-Path $env:ProgramFiles 'Opsidian Client\\Opsidian Client.exe'),\r\n\
+                     $appExe\r\n\
+                   ) | Where-Object {{ $_ -and (Test-Path $_) }}\r\n\
+                   $bestExe = $candidates | Sort-Object {{ (Get-Item $_).LastWriteTimeUtc }} -Descending | Select-Object -First 1\r\n\
+                   if ($bestExe) {{\r\n\
+                     Start-Process -FilePath $bestExe\r\n\
+                   }} elseif ($appExe -and (Test-Path $appExe)) {{\r\n\
                      Start-Process -FilePath $appExe\r\n\
                    }}\r\n",
+                  pid = current_pid,
                   inst = installer_path.to_string_lossy().replace('\'', "''"),
                   exe = current_exe.replace('\'', "''")
               );
@@ -2798,9 +2924,18 @@ jobs:
               download_url: Option<String>,
               file_name: Option<String>,
               version: Option<String>,
+              current_version: Option<String>,
+              asset_updated_at: Option<String>,
           ) -> Result<String, String> {
               tauri::async_runtime::spawn_blocking(move || {
-                  self_update_sync(&app, download_url, file_name, version)
+                  self_update_sync(
+                      &app,
+                      download_url,
+                      file_name,
+                      version,
+                      current_version,
+                      asset_updated_at,
+                  )
               })
               .await
               .map_err(|e| format!("Lỗi luồng cập nhật: {}", e))?
@@ -3016,20 +3151,21 @@ jobs:
       - name: Build Tauri EXE
         run: bunx tauri build --bundles nsis
 
-      - name: Clean old EXE assets on GitHub Release v1.1.0
+      - name: Clean old EXE assets on GitHub Release ${{ steps.appver.outputs.tag }}
         shell: pwsh
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: |
-          gh release view v1.1.0 --json assets -q ".assets[].name" | Select-String "\.exe$" | ForEach-Object {
-            gh release delete-asset v1.1.0 $_ --yes
+          $tag = "${{ steps.appver.outputs.tag }}"
+          gh release view $tag --json assets -q ".assets[].name" | Select-String "\.exe$" | ForEach-Object {
+            gh release delete-asset $tag $_ --yes
           }
         continue-on-error: true
 
-      - name: Upload EXE to GitHub Releases v1.1.0
+      - name: Upload EXE to GitHub Releases ${{ steps.appver.outputs.tag }}
         uses: softprops/action-gh-release@v2
         with:
-          tag_name: v1.1.0
-          name: Opsidian Client v1.1.0
+          tag_name: ${{ steps.appver.outputs.tag }}
+          name: Opsidian Client ${{ steps.appver.outputs.tag }}
           files: |
             src-tauri/target/release/bundle/nsis/*.exe

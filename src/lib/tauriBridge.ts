@@ -460,11 +460,15 @@ export async function selfUpdateAppViaTauri(params?: {
   downloadUrl?: string;
   fileName?: string;
   version?: string;
+  currentVersion?: string;
+  assetUpdatedAt?: string;
 }): Promise<string> {
   return tauriInvoke<string>('self_update_app', {
     downloadUrl: params?.downloadUrl || null,
     fileName: params?.fileName || null,
     version: params?.version || null,
+    currentVersion: params?.currentVersion || null,
+    assetUpdatedAt: params?.assetUpdatedAt || null,
   });
 }
 
