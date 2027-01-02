@@ -498,14 +498,34 @@ jobs:
             }
           }
 
-          # 6. Mods cleanup & download (skip RAM-heavy mods in 2GB RAM mode)
+          # 6. Mods cleanup & download (auto-fix outdated 1.21.4 mods on 1.21.11 + legacy Intel HD 4000 + 2GB RAM mode)
           Emit-Progress "loader" 82 "Syncing mods into .opsidian-client/mods..."
           $heavyKeywords = @('c2me', 'vmp', 'distanthorizons', 'distant-horizons', 'journeymap')
-          if ($autoClean -or $lowRamMode) {
+          $isMc12110Plus = ($version -match '^1\.21\.1\d')
+          $isLegacyIntelGpu = $false
+          try {
+            $gpuNames = (Get-CimInstance Win32_VideoController -ErrorAction SilentlyContinue | ForEach-Object { [string]$_.Name }) -join ' '
+            if ($gpuNames -match 'Intel.*HD Graphics\s*(2000|2500|3000|4000)\b') {
+              $isLegacyIntelGpu = $true
+            }
+          } catch {}
+          $skipIris = ($lowRamMode -or $isLegacyIntelGpu)
+
+          if ($autoClean -or $lowRamMode -or $skipIris) {
             Get-ChildItem -Path $modsDir -Filter "*.jar" -ErrorAction SilentlyContinue | ForEach-Object {
               $fname = $_.Name.ToLowerInvariant()
               $remove = $false
               if ($autoClean -and ($fname.Contains("noisium") -or $fname.Contains("1.21.6"))) {
+                $remove = $true
+              }
+              if ($autoClean -and $isMc12110Plus) {
+                $targetsOld121 = ($fname -match '(?:\+|mc)1\.21\.[0-8](?:[^\d]|$)')
+                $isKnownCrasher = ($fname.Contains("enhancedblockentities") -or $fname.Contains("modernfix"))
+                if ($targetsOld121 -and ($isKnownCrasher -or -Not $fname.Contains("1.21.1"))) {
+                  $remove = $true
+                }
+              }
+              if ($skipIris -and $fname -match '^iris[-_+]') {
                 $remove = $true
               }
               if ($lowRamMode) {
@@ -528,6 +548,18 @@ jobs:
               $url = [string]$m.downloadUrl
               if ([string]::IsNullOrWhiteSpace($fn) -or [string]::IsNullOrWhiteSpace($url)) { continue }
 
+              if ($autoClean -and $isMc12110Plus) {
+                $targetsOld121 = ($fnLow -match '(?:\+|mc)1\.21\.[0-8](?:[^\d]|$)')
+                $isKnownCrasher = ($slug -eq 'enhancedblockentities' -or $slug -eq 'modernfix' -or $fnLow.Contains("enhancedblockentities") -or $fnLow.Contains("modernfix"))
+                if ($targetsOld121 -and ($isKnownCrasher -or -Not $fnLow.Contains("1.21.1"))) {
+                  $skippedMods += $fn
+                  continue
+                }
+              }
+              if ($skipIris -and ($slug -eq 'iris' -or $fnLow -match '^iris[-_+]')) {
+                $skippedMods += $fn
+                continue
+              }
               if ($lowRamMode) {
                 $isHeavy = $false
                 foreach ($hk in $heavyKeywords) {
@@ -581,12 +613,33 @@ jobs:
           use std::os::windows::process::CommandExt;
           use std::path::{Path, PathBuf};
           use std::process::{Command, Stdio};
+          use std::sync::atomic::{AtomicBool, AtomicU32, Ordering};
           use std::thread;
-          use std::time::Duration;
+          use std::time::{Duration, SystemTime, UNIX_EPOCH};
           use tauri::Emitter;
 
           const CREATE_NO_WINDOW: u32 = 0x08000000;
           const BOOTSTRAP_PS1: &str = include_str!("../opsidian-bootstrap.ps1");
+          static LAUNCH_CANCELLED: AtomicBool = AtomicBool::new(false);
+          static ACTIVE_PID: AtomicU32 = AtomicU32::new(0);
+
+          fn kill_pid_tree(pid: u32) {
+              if pid == 0 {
+                  return;
+              }
+              let _ = Command::new("taskkill")
+                  .args(["/F", "/T", "/PID", &pid.to_string()])
+                  .creation_flags(CREATE_NO_WINDOW)
+                  .status();
+          }
+
+          #[tauri::command]
+          fn cancel_launch() -> Result<String, String> {
+              LAUNCH_CANCELLED.store(true, Ordering::SeqCst);
+              let pid = ACTIVE_PID.swap(0, Ordering::SeqCst);
+              kill_pid_tree(pid);
+              Ok("Đã hủy khởi chạy game.".to_string())
+          }
 
           fn get_client_dir(custom_dir: Option<&str>) -> PathBuf {
               let appdata = std::env::var("APPDATA").unwrap_or_else(|_| ".".to_string());
@@ -1036,6 +1089,7 @@ jobs:
               )
               .map_err(|e| format!("Không thể ghi cấu hình khởi chạy: {}", e))?;
 
+              LAUNCH_CANCELLED.store(false, Ordering::SeqCst);
               let mut child = Command::new("powershell")
                   .args([
                       "-NoProfile",
@@ -1051,11 +1105,15 @@ jobs:
                   .creation_flags(CREATE_NO_WINDOW)
                   .spawn()
                   .map_err(|e| format!("Không thể chạy trình tải tài nguyên Minecraft: {}", e))?;
+              ACTIVE_PID.store(child.id(), Ordering::SeqCst);
 
               let mut last_stdout_lines: Vec<String> = Vec::new();
               if let Some(stdout) = child.stdout.take() {
                   let reader = BufReader::new(stdout);
                   for line_res in reader.lines() {
+                      if LAUNCH_CANCELLED.load(Ordering::SeqCst) {
+                          break;
+                      }
                       if let Ok(line) = line_res {
                           if let Some(rest) = line.strip_prefix("PROGRESS|") {
                               let parts: Vec<&str> = rest.splitn(3, '|').collect();
@@ -1074,14 +1132,21 @@ jobs:
               }
 
               let mut stderr_text = String::new();
-              if let Some(mut stderr) = child.stderr.take() {
-                  use std::io::Read;
-                  let _ = stderr.read_to_string(&mut stderr_text);
+              if !LAUNCH_CANCELLED.load(Ordering::SeqCst) {
+                  if let Some(mut stderr) = child.stderr.take() {
+                      use std::io::Read;
+                      let _ = stderr.read_to_string(&mut stderr_text);
+                  }
               }
 
               let status = child
                   .wait()
                   .map_err(|e| format!("Lỗi chờ trình tải tài nguyên: {}", e))?;
+              ACTIVE_PID.store(0, Ordering::SeqCst);
+
+              if LAUNCH_CANCELLED.load(Ordering::SeqCst) {
+                  return Err("Đã hủy khởi chạy game.".to_string());
+              }
 
               if !status.success() {
                   let detail = if !stderr_text.trim().is_empty() {
@@ -1301,24 +1366,37 @@ jobs:
                   cmd.stderr(Stdio::from(f));
               }
 
+              if LAUNCH_CANCELLED.load(Ordering::SeqCst) {
+                  return Err("Đã hủy khởi chạy game.".to_string());
+              }
               let mut game_child = cmd
                   .spawn()
                   .map_err(|e| format!("Lỗi khởi chạy Java ({}): {}", java_path, e))?;
+              ACTIVE_PID.store(game_child.id(), Ordering::SeqCst);
 
               // Detect immediate startup crashes and return real error log tail
-              thread::sleep(Duration::from_millis(1600));
-              if let Ok(Some(exit_status)) = game_child.try_wait() {
-                  let tail = tail_file(&log_path, 12);
-                  let reason = if tail.trim().is_empty() {
-                      format!("Mã thoát: {:?}", exit_status.code())
-                  } else {
-                      tail
-                  };
-                  return Err(format!(
-                      "Minecraft {} đã thoát ngay khi khởi động ({}).\nXem log tại: .opsidian-client/logs/opsidian-launch.log",
-                      version, reason
-                  ));
+              for _ in 0..8 {
+                  thread::sleep(Duration::from_millis(250));
+                  if LAUNCH_CANCELLED.load(Ordering::SeqCst) {
+                      let pid = ACTIVE_PID.swap(0, Ordering::SeqCst);
+                      kill_pid_tree(pid);
+                      return Err("Đã hủy khởi chạy game.".to_string());
+                  }
+                  if let Ok(Some(exit_status)) = game_child.try_wait() {
+                      ACTIVE_PID.store(0, Ordering::SeqCst);
+                      let tail = tail_file(&log_path, 12);
+                      let reason = if tail.trim().is_empty() {
+                          format!("Mã thoát: {:?}", exit_status.code())
+                      } else {
+                          tail
+                      };
+                      return Err(format!(
+                          "Minecraft {} đã thoát ngay khi khởi động ({}).\nXem log tại: .opsidian-client/logs/opsidian-launch.log",
+                          version, reason
+                      ));
+                  }
               }
+              ACTIVE_PID.store(0, Ordering::SeqCst);
 
               emit_progress(app, "done", 100, "Minecraft đã khởi chạy thành công!");
               Ok(format!(
@@ -1482,6 +1560,151 @@ jobs:
               .map_err(|e| format!("Lỗi luồng cập nhật: {}", e))?
           }
 
+          fn file_modified_ms(path: &Path) -> u64 {
+              fs::metadata(path)
+                  .and_then(|m| m.modified())
+                  .unwrap_or(SystemTime::UNIX_EPOCH)
+                  .duration_since(UNIX_EPOCH)
+                  .map(|d| d.as_millis() as u64)
+                  .unwrap_or(0)
+          }
+
+          fn read_tail_utf8(path: &Path, max_bytes: usize) -> Result<String, String> {
+              let bytes = fs::read(path).map_err(|e| format!("Không thể đọc file log: {}", e))?;
+              let slice = if bytes.len() > max_bytes {
+                  &bytes[bytes.len() - max_bytes..]
+              } else {
+                  &bytes[..]
+              };
+              let mut text = String::from_utf8_lossy(slice).to_string();
+              if text.starts_with('\u{feff}') {
+                  text = text.trim_start_matches('\u{feff}').to_string();
+              }
+              Ok(text)
+          }
+
+          #[tauri::command]
+          fn read_latest_crash_log(game_dir: Option<String>) -> Result<Value, String> {
+              let client_dir = get_client_dir(game_dir.as_deref());
+              let mut candidates: Vec<(PathBuf, &'static str, u64)> = Vec::new();
+
+              let crash_dir = client_dir.join("crash-reports");
+              if let Ok(entries) = fs::read_dir(&crash_dir) {
+                  for entry in entries.flatten() {
+                      let p = entry.path();
+                      if p.is_file() {
+                          let ext = p.extension().and_then(|s| s.to_str()).unwrap_or("").to_lowercase();
+                          if ext == "txt" || ext == "log" {
+                              let ts = file_modified_ms(&p);
+                              candidates.push((p, "crash-report", ts));
+                          }
+                      }
+                  }
+              }
+
+              if let Ok(entries) = fs::read_dir(&client_dir) {
+                  for entry in entries.flatten() {
+                      let p = entry.path();
+                      if p.is_file() {
+                          let name = p.file_name().and_then(|s| s.to_str()).unwrap_or("").to_lowercase();
+                          if name.starts_with("hs_err_pid") && name.ends_with(".log") {
+                              let ts = file_modified_ms(&p);
+                              candidates.push((p, "hs_err", ts));
+                          }
+                      }
+                  }
+              }
+
+              let latest_log = client_dir.join("logs").join("latest.log");
+              if latest_log.is_file() {
+                  let ts = file_modified_ms(&latest_log);
+                  candidates.push((latest_log, "latest.log", ts));
+              }
+
+              let launch_log = client_dir.join("logs").join("opsidian-launch.log");
+              if launch_log.is_file() {
+                  let ts = file_modified_ms(&launch_log);
+                  candidates.push((launch_log, "opsidian-launch.log", ts));
+              }
+
+              if candidates.is_empty() {
+                  return Ok(json!({
+                      "found": false,
+                      "message": format!("Chưa tìm thấy file log nào trong {}. Hãy chạy game ít nhất 1 lần.", client_dir.to_string_lossy())
+                  }));
+              }
+
+              // Prefer newest file; if a crash-report is within 2 minutes of latest.log, prefer crash-report
+              let max_ts = candidates.iter().map(|c| c.2).max().unwrap_or(0);
+              candidates.sort_by(|a, b| {
+                  let a_pref = a.1 == "crash-report" && max_ts.saturating_sub(a.2) <= 120_000;
+                  let b_pref = b.1 == "crash-report" && max_ts.saturating_sub(b.2) <= 120_000;
+                  b_pref.cmp(&a_pref).then_with(|| b.2.cmp(&a.2))
+              });
+
+              let (best_path, source_type, modified_ms) = &candidates[0];
+              let content = read_tail_utf8(best_path, 160_000)?;
+              let file_name = best_path
+                  .file_name()
+                  .and_then(|s| s.to_str())
+                  .unwrap_or("latest.log")
+                  .to_string();
+
+              Ok(json!({
+                  "found": true,
+                  "fileName": file_name,
+                  "filePath": best_path.to_string_lossy().to_string(),
+                  "sourceType": source_type,
+                  "modifiedMs": modified_ms,
+                  "content": content
+              }))
+          }
+
+          #[tauri::command]
+          fn delete_mod_jars(keywords: Vec<String>, game_dir: Option<String>) -> Result<Value, String> {
+              let client_dir = get_client_dir(game_dir.as_deref());
+              let mods_dir = client_dir.join("mods");
+              let needles: Vec<String> = keywords
+                  .into_iter()
+                  .map(|k| k.trim().to_lowercase())
+                  .filter(|k| k.len() >= 3 && !k.contains('/') && !k.contains('\\') && !k.contains(".."))
+                  .collect();
+
+              if needles.is_empty() {
+                  return Ok(json!({
+                      "deleted": [],
+                      "count": 0,
+                      "modsDir": mods_dir.to_string_lossy().to_string()
+                  }));
+              }
+
+              let mut deleted: Vec<String> = Vec::new();
+              if let Ok(entries) = fs::read_dir(&mods_dir) {
+                  for entry in entries.flatten() {
+                      let p = entry.path();
+                      if !p.is_file() {
+                          continue;
+                      }
+                      let name = p.file_name().and_then(|s| s.to_str()).unwrap_or("").to_string();
+                      let low = name.to_lowercase();
+                      if !low.ends_with(".jar") {
+                          continue;
+                      }
+                      if needles.iter().any(|k| low.contains(k)) {
+                          if fs::remove_file(&p).is_ok() {
+                              deleted.push(name);
+                          }
+                      }
+                  }
+              }
+
+              Ok(json!({
+                  "deleted": deleted,
+                  "count": deleted.len(),
+                  "modsDir": mods_dir.to_string_lossy().to_string()
+              }))
+          }
+
           #[cfg_attr(mobile, tauri::mobile_entry_point)]
           pub fn run() {
               std::thread::spawn(|| {
@@ -1512,7 +1735,10 @@ jobs:
                       open_minecraft_dir,
                       open_url,
                       launch_minecraft,
-                      self_update_app
+                      cancel_launch,
+                      self_update_app,
+                      read_latest_crash_log,
+                      delete_mod_jars
                   ])
                   .run(tauri::generate_context!())
                   .expect("error while running tauri application");

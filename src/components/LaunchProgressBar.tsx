@@ -5,6 +5,7 @@ import {
   Gamepad2,
   Loader2,
   SlidersHorizontal,
+  Square,
   X,
 } from 'lucide-react';
 import type { LaunchStageKey, LaunchState } from '../lib/tauriBridge';
@@ -14,6 +15,7 @@ interface LaunchProgressBarProps {
   onOpenMinecraftDir: () => void;
   onOpenJavaSettings: () => void;
   onOpenDemoMode: () => void;
+  onCancelLaunch?: () => void;
   onDismiss: () => void;
 }
 
@@ -24,6 +26,7 @@ export function LaunchProgressBar({
   onOpenMinecraftDir,
   onOpenJavaSettings,
   onOpenDemoMode,
+  onCancelLaunch,
   onDismiss,
 }: LaunchProgressBarProps) {
   if (!state.active && !state.error && state.stage !== 'done') return null;
@@ -32,7 +35,7 @@ export function LaunchProgressBar({
   const isInstallingRuntime = state.stage === 'runtime';
   const steps: Array<{ key: LaunchStageKey; label: string }> = [
     ...(isInstallingRuntime
-      ? [{ key: 'runtime' as LaunchStageKey, label: 'Tải Java 25 Runtime' }]
+      ? [{ key: 'runtime' as LaunchStageKey, label: 'Tải Java Runtime' }]
       : []),
     { key: 'manifest', label: 'Tải manifest từ Mojang' },
     { key: 'assets', label: 'Tải thư viện & tài nguyên' },
@@ -90,14 +93,26 @@ export function LaunchProgressBar({
           </div>
         </div>
 
-        <button
-          type="button"
-          onClick={onDismiss}
-          className="p-1 rounded-md text-[#8da2a5] hover:text-white hover:bg-white/10 shrink-0"
-          aria-label="Đóng thông báo khởi chạy"
-        >
-          <X className="h-4 w-4" />
-        </button>
+        <div className="flex items-center gap-2 shrink-0">
+          {state.active && onCancelLaunch && (
+            <button
+              type="button"
+              onClick={onCancelLaunch}
+              className="inline-flex items-center gap-1.5 rounded-lg border border-rose-500/45 bg-rose-500/15 hover:bg-rose-500/25 px-3 py-1.5 text-xs font-semibold text-rose-200 transition-colors whitespace-nowrap"
+            >
+              <Square className="h-3 w-3 fill-current" />
+              <span>Hủy chạy</span>
+            </button>
+          )}
+          <button
+            type="button"
+            onClick={onDismiss}
+            className="p-1 rounded-md text-[#8da2a5] hover:text-white hover:bg-white/10 shrink-0"
+            aria-label="Đóng thông báo khởi chạy"
+          >
+            <X className="h-4 w-4" />
+          </button>
+        </div>
       </div>
 
       {/* Progress Bar */}

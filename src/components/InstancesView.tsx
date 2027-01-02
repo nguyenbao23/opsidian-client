@@ -47,6 +47,7 @@ interface InstancesViewProps {
   onNavigate: (view: NavView) => void;
   launchState: LaunchState;
   onLaunchInstance: (instance: MinecraftInstance) => void;
+  onCancelLaunch: () => void;
   onOpenMinecraftDir: () => void;
   onOpenManualJava: () => void;
   onDismissLaunchState: () => void;
@@ -74,6 +75,7 @@ export function InstancesView({
   onNavigate,
   launchState,
   onLaunchInstance,
+  onCancelLaunch,
   onOpenMinecraftDir,
   onOpenManualJava,
   onDismissLaunchState,
@@ -358,6 +360,7 @@ export function InstancesView({
         onOpenMinecraftDir={onOpenMinecraftDir}
         onOpenJavaSettings={onOpenManualJava}
         onOpenDemoMode={() => onNavigate('gameui')}
+        onCancelLaunch={onCancelLaunch}
         onDismiss={onDismissLaunchState}
       />
 

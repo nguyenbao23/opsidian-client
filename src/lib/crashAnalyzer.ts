@@ -4,11 +4,12 @@ export interface CrashDiagnosis {
   title: string;
   explanation: string;
   suggestion: string;
-  actionType?: 'fix_java' | 'bump_ram' | 'install_mod';
+  actionType?: 'fix_java' | 'bump_ram' | 'install_mod' | 'remove_mods';
   actionLabel?: string;
   targetJava?: '25' | '21' | '17' | '8';
   modSlug?: string;
   modTitle?: string;
+  modKeywords?: string[];
 }
 
 const KNOWN_MOD_FIXES: Array<{
@@ -274,6 +275,154 @@ export function analyzeCrashLog(rawLog: string): CrashDiagnosis[] {
       actionLabel: 'Cài ETF',
       modSlug: 'entitytexturefeatures',
       modTitle: 'Entity Texture Features',
+    });
+  }
+
+  // 15. Fabric mod version mismatch (e.g. 1.21.4 mods loaded on MC 1.21.11)
+  const mcLoadMatch = text.match(/Loading Minecraft\s+(1\.21\.(\d+))/i);
+  if (mcLoadMatch) {
+    const mcVersion = mcLoadMatch[1];
+    const mcPatch = Number(mcLoadMatch[2]);
+    if (mcPatch >= 10) {
+      const outdatedMods: string[] = [];
+      const seenModNames = new Set<string>();
+      const modLineRe = /^\s*[-|\\\s]+([a-z0-9_.-]+)\s+([^\s]*(?:\+|mc)1\.21\.([0-8])(?:[^\d]|$)[^\s]*)/gim;
+      let match: RegExpExecArray | null;
+      while ((match = modLineRe.exec(text)) !== null) {
+        const modName = match[1].toLowerCase();
+        const modVer = match[2];
+        if (
+          modName.startsWith('fabric-') ||
+          modName === 'fabricloader' ||
+          modName === 'minecraft' ||
+          modName === 'java' ||
+          seenModNames.has(modName)
+        ) {
+          continue;
+        }
+        seenModNames.add(modName);
+        outdatedMods.push(`${modName} (${modVer})`);
+      }
+      if (outdatedMods.length > 0) {
+        const keywords = Array.from(seenModNames);
+        push({
+          id: 'outdated-fabric-mods',
+          severity: 'error',
+          title: `Phát hiện ${outdatedMods.length} mod cũ không đúng bản Minecraft ${mcVersion}`,
+          explanation: `Log cho thấy hồ sơ đang chạy Minecraft ${mcVersion} nhưng vẫn nạp mod cũ: ${outdatedMods.slice(0, 6).join(', ')}. Mod cũ (đặc biệt bản 1.21.4) rất dễ gây xung đột Mixin hoặc văng game ngay lúc khởi động.`,
+          suggestion: 'Gỡ hoặc cập nhật đúng phiên bản Minecraft hiện tại trên Modrinth trước khi bấm PLAY lại.',
+          actionType: 'remove_mods',
+          actionLabel: 'Gỡ mod lỗi phiên bản',
+          modKeywords: keywords,
+        });
+      }
+    }
+  }
+
+  // 16. Sodium / Iris missing class or force-disabled Mixin rules
+  const forceDisabledMatch = text.match(/Force-disabling mixin '([^']+)' as rule '[^']*' \(added by mods \[([^\]]+)\]\)/i);
+  const sodiumClassErr = text.match(/Error loading class:\s*(net\/caffeinemc\/mods\/sodium\/[^\s]+)\s*\(([^)]+)\)/i);
+  if (forceDisabledMatch || sodiumClassErr) {
+    const culpritMods = forceDisabledMatch
+      ? forceDisabledMatch[2].split(',').map((s) => s.trim().toLowerCase()).filter(Boolean)
+      : [];
+    const hasIrisCulprit = culpritMods.includes('iris') || /\biris\b/i.test(text);
+    const details: string[] = [];
+    if (sodiumClassErr) {
+      details.push(`thiếu lớp ${sodiumClassErr[1].split('/').pop()} (${sodiumClassErr[2]})`);
+    }
+    if (forceDisabledMatch) {
+      details.push(`Mixin '${forceDisabledMatch[1]}' bị vô hiệu bởi [${forceDisabledMatch[2]}]`);
+    }
+    push({
+      id: 'sodium-mixin-conflict',
+      severity: 'error',
+      title: 'Xung đột Mixin giữa Sodium và Iris / mod cũ',
+      explanation: `Trình nạp ghi nhận ${details.join(' và ')}. Thường xảy ra khi phiên bản Iris hoặc mod đồ họa lệch bản với Sodium hiện tại.`,
+      suggestion: hasIrisCulprit
+        ? 'Nếu không dùng Shader (hoặc đang dùng GPU tích hợp đời cũ / 2GB RAM), hãy gỡ Iris để game chạy ổn định với Sodium.'
+        : 'Cập nhật đồng bộ Sodium và các mod đồ họa lên bản mới nhất cho phiên bản MC hiện tại.',
+      actionType: hasIrisCulprit ? 'remove_mods' : undefined,
+      actionLabel: hasIrisCulprit ? 'Gỡ Iris' : undefined,
+      modKeywords: hasIrisCulprit ? ['iris'] : undefined,
+    });
+  }
+
+  // 17. Legacy Intel HD Graphics driver workaround warning (Sodium)
+  if (/INTEL_DEPTH_BUFFER_COMPARISON_UNRELIABLE|Intel\(R\)\s*HD Graphics\s*(2000|2500|3000|4000)\b|ig7icd(?:64|32)\.dll|upgrading your graphics driver/i.test(text)) {
+    const gpuMatch = text.match(/Intel\(R\)\s*HD Graphics\s*(2000|2500|3000|4000)/i);
+    const hasIrisInLog = /\biris\b/i.test(text);
+    push({
+      id: 'intel-hd-workaround',
+      severity: 'warning',
+      title: gpuMatch
+        ? `Cảnh báo driver Intel HD Graphics ${gpuMatch[1]} đời cũ`
+        : 'Cảnh báo tương thích Driver đồ họa (Intel / OpenGL)',
+      explanation:
+        'Sodium phát hiện lỗi/hạn chế driver OpenGL trên GPU tích hợp đời cũ (như INTEL_DEPTH_BUFFER_COMPARISON_UNRELIABLE). Khi đi cùng Iris Shader hoặc thiếu RAM, game dễ bị văng hoặc treo khi khởi tạo hình ảnh.',
+      suggestion:
+        'Cập nhật driver đồ họa Intel mới nhất nếu có, và gỡ Iris (nếu không chạy Shader) để giảm tải cho GPU & RAM.',
+      actionType: hasIrisInLog ? 'remove_mods' : undefined,
+      actionLabel: hasIrisInLog ? 'Gỡ Iris' : undefined,
+      modKeywords: hasIrisInLog ? ['iris'] : undefined,
+    });
+  }
+
+  // 18. ModernFix + ThreadTweak conflict or abrupt stop right after ThreadTweak / MixinExtras
+  const hasThreadTweak = /threadtweak/i.test(text);
+  const hasModernFix = /modernfix/i.test(text);
+  const threadPriorityConflict = /mixin\.perf\.thread_priorities/i.test(text);
+  if ((hasThreadTweak && hasModernFix) || threadPriorityConflict) {
+    push({
+      id: 'threadtweak-modernfix',
+      severity: 'warning',
+      title: 'Xung đột giữa ThreadTweak và ModernFix',
+      explanation: 'Cả ThreadTweak và ModernFix đều can thiệp quyền ưu tiên luồng (thread_priorities) và khởi tạo sớm của Minecraft.',
+      suggestion: 'Giữ lại một trong hai hoặc cập nhật ModernFix lên đúng bản Minecraft hiện tại (không dùng bản 1.21.4 trên 1.21.11).',
+      actionType: 'remove_mods',
+      actionLabel: 'Gỡ ThreadTweak',
+      modKeywords: ['threadtweak'],
+    });
+  }
+
+  // 19. Generic Java bytecode/API crash or silent native exit code
+  if (
+    !seen.has('sodium-mixin-conflict') &&
+    /NoClassDefFoundError|ClassNotFoundException|NoSuchMethodError|NoSuchFieldError|IncompatibleClassChangeError/i.test(text)
+  ) {
+    push({
+      id: 'api-mismatch',
+      severity: 'error',
+      title: 'Lỗi không tìm thấy lớp/hàm (lệch phiên bản mod hoặc thư viện)',
+      explanation: 'Một mod đang gọi đến lớp hoặc hàm không tồn tại trong phiên bản Minecraft / Fabric API / Sodium hiện tại.',
+      suggestion: 'Kiểm tra và gỡ mod vừa thêm gần nhất hoặc cập nhật toàn bộ thư viện về đúng bản Minecraft của hồ sơ.',
+    });
+  }
+
+  if (/(?:exit code|mã lỗi)\s*(?:-1073741819|0xC0000005|-1\b|1\b)|EXCEPTION_ACCESS_VIOLATION/i.test(text)) {
+    push({
+      id: 'native-exit',
+      severity: 'error',
+      title: 'Game bị dừng đột ngột (Native crash / Exit code)',
+      explanation: 'JVM hoặc thư viện đồ họa (OpenGL/GLFW) bị hệ điều hành đóng đột ngột (thường do driver GPU cũ, xung đột shader/Iris hoặc hết bộ nhớ).',
+      suggestion: 'Thử gỡ Iris, đảm bảo không có mod cũ (1.21.4 trên 1.21.11) và kiểm tra thêm file crash-reports/ hoặc hs_err_pid*.log.',
+    });
+  }
+
+  // 20. Log appears truncated right during early Fabric/Mixin startup
+  const tailLines = text.split(/\r?\n/).filter((l) => l.trim().length > 0);
+  const lastLine = tailLines[tailLines.length - 1] || '';
+  if (
+    findings.length === 0 &&
+    /Loading Minecraft|ThreadTweak config initialized|Initializing MixinExtras/i.test(text) &&
+    !/Stopping!|Minecraft has crashed|---- Minecraft Crash Report ----/i.test(text)
+  ) {
+    push({
+      id: 'truncated-startup-log',
+      severity: 'warning',
+      title: 'Log dừng giữa chừng lúc khởi động (chưa có stacktrace lỗi)',
+      explanation: `Dòng cuối cùng được ghi nhận là: "${lastLine.slice(0, 120)}". Game có thể đã bị văng im lặng (native crash / thiếu RAM / driver GPU) ngay trước khi kịp tạo báo cáo lỗi.`,
+      suggestion: 'Kiểm tra thêm file mới nhất trong %appdata%\\.opsidian-client\\crash-reports\\ hoặc %appdata%\\.opsidian-client\\logs\\opsidian-launch.log (hoặc file hs_err_pid*.log nếu có).',
     });
   }
 

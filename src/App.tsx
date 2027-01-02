@@ -32,6 +32,7 @@ import {
 } from './lib/constants';
 import {
   buildTauriLaunchPayload,
+  cancelLaunchViaTauri,
   isTauriRuntime,
   launchMinecraftViaTauri,
   openExternalUrl,
@@ -377,12 +378,28 @@ export default function App() {
     showToast(`Đã tự động chuyển sang ${nextLoader === 'fabric' ? 'Fabric' : nextLoader}`);
   };
 
+  const launchCancelRef = useRef(false);
+
   const handleDismissLaunchState = () => {
     setLaunchState({
       active: false,
       stage: 'manifest',
       progress: 0,
       message: '',
+    });
+  };
+
+  const handleCancelLaunch = () => {
+    launchCancelRef.current = true;
+    setLaunchState({
+      active: false,
+      stage: 'manifest',
+      progress: 0,
+      message: '',
+    });
+    showToast('Đã hủy khởi chạy Minecraft.');
+    void cancelLaunchViaTauri().catch(() => {
+      // Safe fallback when running in browser or older EXE without cancel_launch
     });
   };
 
@@ -416,6 +433,7 @@ export default function App() {
       return;
     }
 
+    launchCancelRef.current = false;
     setLaunchState({
       active: true,
       stage: 'manifest',
@@ -428,6 +446,7 @@ export default function App() {
     let unlisten: (() => void) | null = null;
     try {
       unlisten = await subscribeLaunchProgress((evt) => {
+        if (launchCancelRef.current) return;
         const rawStage = (evt.stage || '').toLowerCase();
         const nextStage: LaunchStageKey = rawStage.includes('runtime')
           ? 'runtime'
@@ -599,7 +618,9 @@ export default function App() {
       }, 2700);
 
       try {
+        if (launchCancelRef.current) return;
         await launchMinecraftViaTauri(payload);
+        if (launchCancelRef.current) return;
         setLaunchState({
           active: false,
           stage: 'manifest',
@@ -615,6 +636,7 @@ export default function App() {
         window.clearTimeout(stageTimer3);
       }
     } catch (err) {
+      if (launchCancelRef.current) return;
       const message =
         typeof err === 'string' && err.trim()
           ? err.trim()
@@ -1064,6 +1086,26 @@ export default function App() {
         }
         onBumpRam={(nextRam) => handleUpdateInstanceRam(activeInstance.id, nextRam)}
         onInstallMod={handleInstallMod}
+        onRemoveMods={(instanceId, modKeywords) => {
+          const needles = modKeywords.map((k) => k.toLowerCase());
+          const targetInst = instances.find((inst) => inst.id === instanceId);
+          if (!targetInst) return 0;
+          const matching = targetInst.mods.filter((m) => {
+            const haystack = `${m.slug} ${m.fileName} ${m.title}`.toLowerCase();
+            return needles.some((k) => haystack.includes(k));
+          });
+          if (matching.length === 0) return 0;
+          const removeIds = new Set(matching.map((m) => m.id));
+          setInstances((prev) =>
+            prev.map((inst) =>
+              inst.id === instanceId
+                ? { ...inst, mods: inst.mods.filter((m) => !removeIds.has(m.id)) }
+                : inst
+            )
+          );
+          showToast(`Đã gỡ ${matching.length} mod gây lỗi khỏi hồ sơ`);
+          return matching.length;
+        }}
       />
 
       {/* In-Client Version & App Updater Modal */}
@@ -1144,6 +1186,7 @@ export default function App() {
               onOpenUpdater={() => openUpdater(activeInstance.id, 'mc')}
               launchState={launchState}
               onLaunchInstance={handleLaunchInstance}
+              onCancelLaunch={handleCancelLaunch}
               onOpenMinecraftDir={handleOpenMinecraftDir}
               onOpenManualJava={handleOpenManualJava}
               onDismissLaunchState={handleDismissLaunchState}
@@ -1170,6 +1213,7 @@ export default function App() {
               onNavigate={setActiveView}
               launchState={launchState}
               onLaunchInstance={handleLaunchInstance}
+              onCancelLaunch={handleCancelLaunch}
               onOpenMinecraftDir={handleOpenMinecraftDir}
               onOpenManualJava={handleOpenManualJava}
               onDismissLaunchState={handleDismissLaunchState}

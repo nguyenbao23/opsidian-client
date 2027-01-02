@@ -79,6 +79,7 @@ interface HomeViewProps {
   onOpenUpdater: () => void;
   launchState: LaunchState;
   onLaunchInstance: (instance: MinecraftInstance, quickPlayServer?: string) => void;
+  onCancelLaunch: () => void;
   onOpenMinecraftDir: () => void;
   onOpenManualJava: () => void;
   onDismissLaunchState: () => void;
@@ -109,6 +110,7 @@ export function HomeView({
   onOpenUpdater,
   launchState,
   onLaunchInstance,
+  onCancelLaunch,
   onOpenMinecraftDir,
   onOpenManualJava,
   onDismissLaunchState,
@@ -400,7 +402,7 @@ export function HomeView({
             )}
           </div>
 
-          <div className="flex flex-wrap items-center gap-2.5 shrink-0">
+          <div className="flex flex-wrap items-center gap-2.5 min-w-0 justify-start lg:justify-end">
             <button
               type="button"
               onClick={() => onNavigate('modules')}
@@ -451,19 +453,25 @@ export function HomeView({
               <span>{newerPatchVersion ? `Cập nhật ${newerPatchVersion}` : 'Cập nhật'}</span>
             </button>
 
-            <button
-              type="button"
-              onClick={() => onLaunchInstance(activeInstance, quickPlayServer || undefined)}
-              disabled={launchState.active}
-              className="ops-cta-sheen inline-flex items-center gap-2 px-7 py-2.5 rounded-lg bg-gradient-to-r from-emerald-500 to-emerald-400 hover:from-emerald-400 hover:to-teal-300 disabled:opacity-75 text-sm font-extrabold tracking-wide text-[#061510] transition-all whitespace-nowrap shrink-0"
-            >
-              {launchState.active ? (
-                <Loader2 className="h-4 w-4 animate-spin" />
-              ) : (
+            {launchState.active ? (
+              <button
+                type="button"
+                onClick={onCancelLaunch}
+                className="inline-flex items-center gap-2 px-5 py-2.5 rounded-lg bg-rose-500/20 hover:bg-rose-500/30 border border-rose-500/55 text-sm font-extrabold tracking-wide text-rose-200 transition-colors whitespace-nowrap shrink-0"
+              >
+                <Loader2 className="h-4 w-4 animate-spin text-rose-300" />
+                <span>Hủy chạy</span>
+              </button>
+            ) : (
+              <button
+                type="button"
+                onClick={() => onLaunchInstance(activeInstance, quickPlayServer || undefined)}
+                className="ops-cta-sheen inline-flex items-center gap-2 px-7 py-2.5 rounded-lg bg-gradient-to-r from-emerald-500 to-emerald-400 hover:from-emerald-400 hover:to-teal-300 text-sm font-extrabold tracking-wide text-[#061510] transition-all whitespace-nowrap shrink-0"
+              >
                 <Play className="h-4 w-4 fill-current" />
-              )}
-              <span>{launchState.active ? 'ĐANG MỞ...' : t.common.play}</span>
-            </button>
+                <span>{t.common.play}</span>
+              </button>
+            )}
 
             <button
               type="button"
@@ -483,6 +491,7 @@ export function HomeView({
         onOpenMinecraftDir={onOpenMinecraftDir}
         onOpenJavaSettings={onOpenManualJava}
         onOpenDemoMode={() => onNavigate('gameui')}
+        onCancelLaunch={onCancelLaunch}
         onDismiss={onDismissLaunchState}
       />
 

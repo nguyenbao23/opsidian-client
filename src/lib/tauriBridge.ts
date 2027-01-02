@@ -218,6 +218,11 @@ export async function launchMinecraftViaTauri(
   }
 }
 
+export async function cancelLaunchViaTauri(): Promise<void> {
+  if (!isTauriRuntime()) return;
+  await tauriInvoke('cancel_launch');
+}
+
 export async function openClientDir(dir = '.opsidian-client'): Promise<void> {
   const target = !dir || dir.trim().toLowerCase() === '.minecraft' ? '.opsidian-client' : dir.trim();
   try {
@@ -416,4 +421,35 @@ export async function selfUpdateAppViaTauri(params?: {
     fileName: params?.fileName || null,
     version: params?.version || null,
   });
+}
+
+export interface LatestCrashLogResult {
+  found: boolean;
+  fileName?: string;
+  filePath?: string;
+  sourceType?: string;
+  modifiedMs?: number;
+  content?: string;
+  message?: string;
+}
+
+export async function readLatestCrashLogViaTauri(
+  gameDir = '.opsidian-client'
+): Promise<LatestCrashLogResult | null> {
+  if (!isTauriRuntime()) return null;
+  return tauriInvoke<LatestCrashLogResult>('read_latest_crash_log', { gameDir });
+}
+
+export interface DeleteModJarsResult {
+  deleted: string[];
+  count: number;
+  modsDir: string;
+}
+
+export async function deleteModJarsViaTauri(
+  keywords: string[],
+  gameDir = '.opsidian-client'
+): Promise<DeleteModJarsResult | null> {
+  if (!isTauriRuntime()) return null;
+  return tauriInvoke<DeleteModJarsResult>('delete_mod_jars', { keywords, gameDir });
 }

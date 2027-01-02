@@ -78,6 +78,20 @@ export function isIncompatibleFabricMod(mod: InstalledMod, mcVersion: string): b
     return true;
   }
 
+  // Flag outdated Fabric mods targeting 1.21.0–1.21.8 on MC 1.21.10+ (e.g. enhancedblockentities 0.11.3+1.21.4, modernfix 5.20.3+mc1.21.4)
+  if (/^1\.21\.1\d/.test(mcVersion.trim())) {
+    const combined = `${fileName} ${ver}`;
+    const targetsOld121 = /(?:\+|mc)1\.21\.[0-8](?:[^\d]|$)/.test(combined);
+    const isKnownCrasherOn12111 =
+      slug === 'enhancedblockentities' ||
+      slug === 'modernfix' ||
+      fileName.includes('enhancedblockentities') ||
+      fileName.includes('modernfix');
+    if (targetsOld121 && (isKnownCrasherOn12111 || !combined.includes('1.21.1'))) {
+      return true;
+    }
+  }
+
   return false;
 }
 
