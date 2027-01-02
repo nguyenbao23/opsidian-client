@@ -1584,7 +1584,7 @@ jobs:
                   bottom: i32,
               }
               #[link(name = "user32")]
-              extern "system" {
+              unsafe extern "system" {
                   fn EnumWindows(
                       cb: Option<unsafe extern "system" fn(isize, isize) -> i32>,
                       lparam: isize,
